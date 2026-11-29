@@ -23,6 +23,7 @@ Nuvio uygulaması için Türkçe içerik eklentileri.
 | **FilmIzyon** | filmizyon.net | Film, dizi, anime (Türkçe) | m3u8 |
 | **ÇizgiMax** | cizgimax.online | Çizgi film, anime, dizi (Türkçe) | m3u8, MP4 |
 | **HDFilmDelisi** | hdfilmdelisi1.com | Film, dizi, anime (Türkçe dublaj + altyazı) | m3u8 |
+| **HDFilmCehennemi** | hdfilmcehennemi.nl | Film, dizi, anime (Türkçe dublaj + altyazı) | m3u8 |
 
 ## Yasal Uyarı
 
