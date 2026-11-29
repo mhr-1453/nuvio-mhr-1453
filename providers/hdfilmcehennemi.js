@@ -395,6 +395,46 @@ function fetchCinemetaMeta(id, mediaType) {
   return tryType();
 }
 
+/** IMDb kimligini TMDB /find ile Turkce basliga cevirir (Cinemeta sadece Ingilizce ad verir;
+ *  site basliklari Turkce oldugu icin eslesme burada patlar — bu yuzden Turkce ad sart). */
+function fetchTmdbFindByImdb(imdbId, mediaType) {
+  var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(imdbId) + '?api_key=' + TMDB_API_KEY + '&external_source=imdb_id&language=tr-TR';
+  return rawGet(url, { accept: 'application/json' }).then(function (r) {
+    if (r.status !== 200) return null;
+    var j;
+    try { j = JSON.parse(r.body); } catch (e) { return null; }
+    var pool = mediaType === 'movie' ? (j.movie_results || []) : (j.tv_results || []);
+    var hit = pool[0] || (j.movie_results || [])[0] || (j.tv_results || [])[0];
+    if (!hit) return null;
+    var names = [hit.name || hit.title];
+    if (hit.original_name) names.push(hit.original_name);
+    if (hit.original_title) names.push(hit.original_title);
+    var date = hit.first_air_date || hit.release_date || '';
+    return {
+      names: names,
+      year: parseInt(String(date).substring(0, 4), 10) || null,
+      type: mediaType === 'movie' ? 'movie' : 'tv',
+    };
+  }).catch(function () {
+    return null;
+  });
+}
+
+/** Isim listesini duplike olmadan birlestirir (Turkce adlar one alinir). */
+function mergeUniqueNames(target, extra) {
+  for (var i = 0; i < (extra || []).length; i++) {
+    var n = extra[i];
+    if (!n || !String(n).trim()) continue;
+    var nn = normalizeForCompare(n);
+    if (!nn) continue;
+    var dup = false;
+    for (var k = 0; k < target.length; k++) {
+      if (normalizeForCompare(target[k]) === nn) { dup = true; break; }
+    }
+    if (!dup) target.push(String(n).trim());
+  }
+}
+
 // ==========================================================================================
 // 6) Site aramasi + kart eslestirme
 // ==========================================================================================
@@ -426,8 +466,17 @@ function extractSearchCards(html, pageUrl) {
     var title = imgAlt || getAttr(attrs, 'title') || (stripTags(m[2]).length > 1 && stripTags(m[2]).length < 160 ? stripTags(m[2]) : null);
     if (!title || title.length < 2) continue;
     if (/^(logo|hdfilmcehennemi|hd film cehennemi|film izle|hd film izle)$/i.test(title.trim())) continue;
-    if (seen[url]) continue;
-    seen[url] = true;
+    if (seen[url]) {
+      // Ayni URL'e ikinci <a> (poster alt="Turkce ad" + metin "Turkce ad - Orjinal ad"):
+      // daha zengin baslikla guncelle, yoksa orjinal ad eslesmede hic kullanilamaz.
+      var prev = out[seen[url]];
+      var t = title.trim();
+      if (t.length > prev.title.length && prev.title.indexOf(t) === -1 && t.indexOf(prev.title) === -1) {
+        prev.title = t;
+      }
+      continue;
+    }
+    seen[url] = out.length;
     out.push({
       slug: pathOnly,
       title: title.trim(),
@@ -479,7 +528,16 @@ function pickBestItem(items, names, wantType) {
 function resolveSiteCard(id, mediaType) {
   var isImdb = typeof id === 'string' && String(id).indexOf('tt') === 0;
   var metaTask = isImdb
-    ? fetchCinemetaMeta(id, mediaType || 'tv')
+    ? Promise.all([fetchCinemetaMeta(id, mediaType || 'tv'), fetchTmdbFindByImdb(id, mediaType || 'tv')]).then(function (res) {
+        var cin = res[0], tm = res[1];
+        var names = [];
+        // Site basliklari Turkce: once TMDB tr-TR adlari, sonra Cinemeta adlari.
+        if (tm && tm.names) mergeUniqueNames(names, tm.names);
+        if (cin && cin.names) mergeUniqueNames(names, cin.names);
+        var src = cin || tm;
+        if (!src) throw new Error('Meta bulunamadi (id: ' + id + ')');
+        return { names: names, year: src.year, type: src.type };
+      })
     : fetchTmdbMeta(id, mediaType || 'tv');
 
   return metaTask.then(function (meta) {
@@ -662,23 +720,118 @@ function parseMasterPlaylist(url, text) {
 }
 
 /**
- * Setplay embed -> fastplay -> master manifest zinciri.
- * 1) embed sayfasindan SPG.cerceve ile inner iframe (fastplay.mom/video/<id>)
- * 2) fastplay sayfasindan SPG_A.sp + FSP.stream
- * 3) MOBILE UA + Referer ile master playlist cekilir ve ayristirilir (X-Sp gerekmez)
- * 4) yedek: mobil UA basarisizsa masaustu UA + tek kullanımlık X-Sp ile bir kez cekilir
- * 5) yedek: embed sayfasindan dogrudan medya adresleri
+ * YENI SetPlay oynaticisi (window.STP): embed sayfasi artik kendi player'ini
+ * barindiriyor — window.STP.stream "manifest.php?t=..." (embed ile ayni klasorde)
+ * ve window.STP.tracks [{file,label}] altyazi listesi veriyor. Eskisi gibi
+ * b64A/b64B XOR iframe (fastplay) yok.
+ */
+function extractStpConfig(embHtml) {
+  var idx = embHtml.indexOf('window.STP');
+  if (idx === -1) return null;
+  var chunk = embHtml.substring(idx, idx + 4000);
+  var streamMatch = /stream\s*:\s*['"]([^'"]+)['"]/i.exec(chunk);
+  if (!streamMatch) return null;
+  var tracks = [];
+  var trIdx = chunk.indexOf('tracks');
+  if (trIdx !== -1) {
+    var trChunk = chunk.substring(trIdx, trIdx + 1500);
+    var trRe = /\{[^{}]*\}/g;
+    var tm;
+    while ((tm = trRe.exec(trChunk)) !== null) {
+      var fileM = /file\s*:\s*['"]([^'"]+)['"]/i.exec(tm[0]);
+      var labelM = /label\s*:\s*['"]([^'"]*)['"]/i.exec(tm[0]);
+      if (fileM) tracks.push({ file: fileM[1], label: (labelM && labelM[1]) || 'Altyazi' });
+      if (tracks.length >= 6) break;
+    }
+  }
+  return { stream: streamMatch[1], tracks: tracks };
+}
+
+/**
+ * Manifest cek + master playlist ayristir.
+ * 1) MOBILE UA + Referer (X-Sp gereksiz, liste tekrar tekrar acilir)
+ * 2) yedek: masaustu UA + SPG_A.sp'den uretilmis tek kullanımlık X-Sp
+ */
+function fetchPlaylistInfo(manifestUrl, refererUrl, spPair) {
+  function fetchManifest(mobileUA) {
+    return rawGet(manifestUrl, {
+      referer: refererUrl,
+      accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
+      extraHeaders: mobileUA ? { __mobileUA: true } : null,
+    }).then(function (mres) {
+      return { mres: mres, mobileUA: mobileUA };
+    });
+  }
+  var spMatch = spPair ? spPair.sp : null;
+  var spTMatch = spPair ? spPair.spT : null;
+  // 1) mobil UA (X-Sp gereksiz) -> 2) masaustu UA + X-Sp yedegi
+  return fetchManifest(true).then(function (first) {
+    if (first.mres.status === 200) return first;
+    var xsp = (spMatch && spMatch[1]) ? computeXSp(spMatch[1], spTMatch ? parseInt(spTMatch[1], 10) : null) : null;
+    return fetchManifest(false).then(function (second) {
+      second.xsp = xsp;
+      return second;
+    });
+  }).then(function (attempt) {
+    var mres = attempt.mres;
+    if (mres.status !== 200) throw new Error('Manifest HTTP ' + mres.status);
+    var pl = parseMasterPlaylist(mres.url, mres.body);
+    var quality = 'auto';
+    if (pl.variants.length && pl.variants[0].height) quality = pl.variants[0].height + 'p';
+    else if (pl.isMaster) quality = 'auto';
+    else quality = 'HLS';
+    return {
+      manifest: mres.url,
+      variants: pl.variants,
+      subtitles: pl.subtitles,
+      isMaster: pl.isMaster,
+      quality: quality,
+      xsp: attempt.xsp,
+    };
+  });
+}
+
+/**
+ * Setplay embed -> master manifest zinciri.
+ * 1) YENI yol: embed sayfasinda window.STP.stream dogrudan (kendi oynaticisi)
+ * 2) eski yol: embed sayfasindan SPG.cerceve ile inner iframe (fastplay.mom/video/<id>)
+ *    -> fastplay sayfasindan SPG_A.sp + FSP.stream
+ * 3) yedek: embed sayfasindan dogrudan medya adresleri
  */
 function resolveEmbedChain(embedUrl) {
   return getPage(embedUrl, { referer: activeHost + '/', extraHeaders: { __mobileUA: true } }).then(function (embHtml) {
+    // 1) YENI SetPlay kendi oynaticisi (window.STP.stream)
+    var stp = extractStpConfig(embHtml);
+    if (stp) {
+      var stpManifestUrl = resolveUrl(embedUrl, stp.stream);
+      return fetchPlaylistInfo(stpManifestUrl, embedUrl, null).then(function (info) {
+        info.embedUrl = embedUrl;
+        // STP.tracks altyazilari master playlist'in EXT-X-MEDIA izlerine ekle
+        var subs = info.subtitles || [];
+        for (var i = 0; i < (stp.tracks || []).length; i++) {
+          var t = stp.tracks[i];
+          var tUrl = t.file ? resolveUrl(embedUrl, t.file) : null;
+          if (!tUrl) continue;
+          var dup = false;
+          for (var k = 0; k < subs.length; k++) {
+            if (subs[k].url === tUrl) { dup = true; break; }
+          }
+          if (!dup) subs.push({ url: tUrl, lang: 'tr', label: t.label || 'Altyazi' });
+        }
+        info.subtitles = subs;
+        return info;
+      });
+    }
+
+    // 2) eski yol: SPG.cerceve inner iframe -> fastplay FSP.stream
     var innerUrl = decodeSpgCerceve(embHtml);
     if (!innerUrl) {
-      // yedek: embed sayfasinda dogrudan medya adresi olabilir
+      // 3) yedek: embed sayfasinda dogrudan medya adresi olabilir
       var direct = extractMediaUrls(embHtml, embedUrl);
       if (direct.length) {
         return { embedUrl: embedUrl, manifest: direct[0], variants: [], subtitles: [], isMaster: false, quality: 'HLS' };
       }
-      throw new Error('Embed ic iframe cozulemedi');
+      throw new Error('Embed ic iframe ve STP.stream cozulemedi');
     }
     return rawGet(innerUrl, { referer: embedUrl, extraHeaders: { __mobileUA: true } }).then(function (r) {
       if (r.status !== 200) throw new Error('Fastplay HTTP ' + r.status);
@@ -693,41 +846,10 @@ function resolveEmbedChain(embedUrl) {
 
       var manifestUrl = resolveUrl(innerUrl, streamMatch[1]);
 
-      function fetchManifest(mobileUA) {
-        return rawGet(manifestUrl, {
-          referer: innerUrl,
-          accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
-          extraHeaders: mobileUA ? { __mobileUA: true } : null,
-        }).then(function (mres) {
-          return { mres: mres, mobileUA: mobileUA };
-        });
-      }
-      // 1) mobil UA (X-Sp gereksiz, liste tekrar tekrar acilir) -> 2) masaustu UA + X-Sp yedegi
-      return fetchManifest(true).then(function (first) {
-        if (first.mres.status === 200) return first;
-        var xsp = (spMatch && spMatch[1]) ? computeXSp(spMatch[1], spTMatch ? parseInt(spTMatch[1], 10) : null) : null;
-        return fetchManifest(false).then(function (second) {
-          second.xsp = xsp;
-          return second;
-        });
-      }).then(function (attempt) {
-        var mres = attempt.mres;
-        if (mres.status !== 200) throw new Error('Manifest HTTP ' + mres.status);
-        var pl = parseMasterPlaylist(mres.url, mres.body);
-        var quality = 'auto';
-        if (pl.variants.length && pl.variants[0].height) quality = pl.variants[0].height + 'p';
-        else if (pl.isMaster) quality = 'auto';
-        else quality = 'HLS';
-        return {
-          embedUrl: embedUrl,
-          innerUrl: innerUrl,
-          manifest: mres.url,
-          variants: pl.variants,
-          subtitles: pl.subtitles,
-          isMaster: pl.isMaster,
-          quality: quality,
-          xsp: attempt.xsp,
-        };
+      return fetchPlaylistInfo(manifestUrl, innerUrl, { sp: spMatch, spT: spTMatch }).then(function (info) {
+        info.embedUrl = embedUrl;
+        info.innerUrl = innerUrl;
+        return info;
       });
     });
   });
