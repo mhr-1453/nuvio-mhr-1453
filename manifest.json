@@ -7,21 +7,24 @@
     {
       "id": "animecix",
       "name": "AnimeciX",
-      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime, dongu ve film akislari.",
+      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime akislari. Tau Video, Sibnet, OK.ru, Dailymotion, Doodstream, Uqload, Vidmoly ve Streamtape kaynaklarini destekler.",
       "version": "1.0.0",
       "author": "AnimeciX Scraper",
       "supportedTypes": [
+        "movie",
+        "tv",
         "anime"
       ],
       "filename": "providers/animecix.js",
       "enabled": true,
       "formats": [
-        "m3u8",
-        "mp4"
+        "mp4",
+        "m3u8"
       ],
       "logo": "",
       "contentLanguage": [
-        "tr"
+        "tr",
+        "ja"
       ],
       "limited": false,
       "disabledPlatforms": [],
@@ -30,13 +33,12 @@
     {
       "id": "superfilmizle",
       "name": "SuperFilmIzle",
-      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce dublajli film, dizi ve anime akislari.",
+      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce film, dizi ve anime akislari. Pilavyer ve embed oynaticilarini HLS (m3u8) olarak cozer, Turkce altyazilari destekler.",
       "version": "1.0.0",
       "author": "SuperFilmIzle Scraper",
       "supportedTypes": [
         "movie",
-        "tv",
-        "anime"
+        "tv"
       ],
       "filename": "providers/superfilmizle.js",
       "enabled": true,
@@ -54,13 +56,12 @@
     {
       "id": "filmizyon",
       "name": "FilmIzyon",
-      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. Vixolity oynatici zincirini (embed token -> AYAR -> HLS master) cozer, coklu kalite ve tr altyazi izlerini destekler.",
+      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce film, dizi ve anime akislari. Vixolity oynaticisini cozer, HLS (m3u8) master playlist ve altyazi izlerini destekler.",
       "version": "1.0.0",
       "author": "FilmIzyon Scraper",
       "supportedTypes": [
         "movie",
-        "tv",
-        "anime"
+        "tv"
       ],
       "filename": "providers/filmizyon.js",
       "enabled": true,
@@ -77,8 +78,8 @@
     },
     {
       "id": "cizgimax",
-      "name": "CizgiMax",
-      "description": "CizgiMax (cizgimax.online) uzerinden Turkce dublajli cizgi film, anime ve dizi akislari.",
+      "name": "ÇizgiMax",
+      "description": "CizgiMax (cizgimax.online) uzerinden Turkce cizgi film, anime ve dizi akislari. Dzen, Sibnet, np ve VidMoly oynaticilarini HLS/MP4 olarak cozer, Turkce altyazi izlerini destekler.",
       "version": "1.0.0",
       "author": "CizgiMax Scraper",
       "supportedTypes": [
