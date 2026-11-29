@@ -606,7 +606,24 @@ function diceSimilarity(a, b) {
   return Math.round((2 * hits / (count1 + count2)) * 100);
 }
 
-/** Arama sonucu icinden en iyi eslesmeyi secer (tt id > ad+tip > ad+yil). */
+/** Iki normalize edilmis adin ortak baslangic uzunlugu. */
+function commonPrefixLen(a, b) {
+  var n = Math.min(a.length, b.length);
+  var p = 0;
+  while (p < n && a.charAt(p) === b.charAt(p)) p++;
+  return p;
+}
+
+/**
+ * Arama sonucu icinden en iyi eslesmeyi secer (tt id > ad+tip > ad+yil).
+ * KAYNAK KARISIKLIGI KORUMASI:
+ *  - Poster URL'inde gomulu IMDB id varsa bu eslesme yil kapisiyla korunur
+ *    (IMDb birebir eslesme zaten kesindir).
+ *  - Diger adaylarda yil farki 1 yildan fazlaysa tamamen elenir.
+ *  - Yil farki tam 1 olan adaylarda gevsek (dice) eslesme kullanilmaz.
+ *  - Ad dili farkliligi icin: >= 10 karakter ortak on ek yalnizca birebir yil
+ *    eslesmesinde kabul edilir.
+ */
 function pickBestMatch(items, names, year, imdbId, wantType) {
   var best = null;
   var bestScore = 0;
@@ -615,26 +632,34 @@ function pickBestMatch(items, names, year, imdbId, wantType) {
     if (!it || !it.title || !it.url) continue;
     var score = 0;
 
-    // 1) poster URL'inde gomulu IMDB id (en guvenli eslesme)
+    // 1) poster URL'inde gomulu IMDB id (en guvenli eslesme; yil kapisi devre disi)
     if (imdbId && it.poster && String(it.poster).indexOf(imdbId) !== -1) score = 100;
 
     // 2) ad benzerligi
     if (score < 100) {
+      // KAYNAK KARISIKLIGI KORUMASI: yil farki > 1 olan aday elenir
+      var itYear = toInt(it.year);
+      var yearKnown = !!year && !!itYear;
+      if (yearKnown && Math.abs(itYear - year) > 1) continue;
       var nameScore = 0;
+      var itNorm = normalizeForCompare(it.title);
       for (var j = 0; j < names.length; j++) {
         if (!names[j]) continue;
-        var sim = diceSimilarity(it.title, names[j]);
-        var eq = normalizeForCompare(it.title) === normalizeForCompare(names[j]);
-        var cand = eq ? 85 : sim * 0.85;
+        var nb = normalizeForCompare(names[j]);
+        var eq = itNorm === nb;
+        // Turkce ad farkliligi: uzun ortak on ek yalnizca birebir yilde guvenli
+        var pfxOk = commonPrefixLen(itNorm, nb) >= 10 && (!yearKnown || itYear === year);
+        // yil farki tam 1 ise gevsek (dice) eslesme kullanilmaz
+        var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
+        var cand;
+        if (eq) cand = 85;
+        else if (pfxOk) cand = Math.max(75, sim * 0.85);
+        else cand = sim * 0.85;
         if (cand > nameScore) nameScore = cand;
       }
       score = nameScore;
-      // 3) yil uyumu (tam yil guclu sinyal; +-1 tolerans)
-      var itYear = toInt(it.year);
-      if (year && itYear) {
-        if (itYear === year) score += 15;
-        else if (Math.abs(itYear - year) <= 1) score += 8;
-      }
+      // 3) yil uyumu (tam yil guclu sinyal; +-1 yalnizca birebir ad eslesmesinde)
+      if (yearKnown) score += (itYear === year) ? 15 : 8;
       // 4) tip uyumu ('Film' / 'Dizi')
       if (wantType === 'movie' && it.typeLabel === 'Film') score += 5;
       if (wantType === 'tv' && it.typeLabel === 'Dizi') score += 5;
