@@ -597,28 +597,51 @@ function searchSite(query) {
   });
 }
 
-/** Arama sonucu icinden en iyi eslesmeyi secer (ad benzerligi + yil). */
+/** Iki normalize edilmis adin ortak baslangic uzunlugu. */
+function commonPrefixLen(a, b) {
+  var n = Math.min(a.length, b.length);
+  var p = 0;
+  while (p < n && a.charAt(p) === b.charAt(p)) p++;
+  return p;
+}
+
+/**
+ * Arama sonucu icinden en iyi eslesmeyi secer (ad benzerligi + yil).
+ * KAYNAK KARISIKLIGI KORUMASI:
+ *  - Sonuc yili ile hedef yil farki 1 yildan fazlaysa aday tamamen elenir.
+ *  - Yil farki tam 1 olan adaylarda gevsek (dice) eslesme kullanilmaz,
+ *    yalnizca birebir ad eslesmesi kabul edilir.
+ *  - Ad dili farkliligi icin: >= 10 karakter ortak on ek yalnizca birebir yil
+ *    eslesmesinde kabul edilir.
+ *  - Hicbir aday emin sekilde eslesmezse null doner (akis vermemek iyidir).
+ */
 function pickBestItem(items, names, year, wantType) {
   var best = null;
   var bestScore = 0;
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (!it || !it.title || !it.slug) continue;
+    var itYear = parseInt(it.year, 10);
+    var yearKnown = !!year && !isNaN(itYear);
+    if (yearKnown && Math.abs(itYear - year) > 1) continue;
     var score = 0;
+    var itNorm = normalizeForCompare(it.title);
+    var origNorm = it.originalTitle ? normalizeForCompare(it.originalTitle) : '';
     for (var j = 0; j < names.length; j++) {
       if (!names[j]) continue;
-      var eq = normalizeForCompare(it.title) === normalizeForCompare(names[j]) ||
-        (it.originalTitle && normalizeForCompare(it.originalTitle) === normalizeForCompare(names[j]));
-      var sim = diceSimilarity(it.title, names[j]);
-      if (!it.originalTitle) sim = Math.max(sim, diceSimilarity(it.title, names[j]));
-      var cand = eq ? 85 : sim * 0.85;
+      var nb = normalizeForCompare(names[j]);
+      var eq = itNorm === nb || (origNorm && origNorm === nb);
+      // Ad dili farkliligi: uzun ortak on ek yalnizca birebir yilde guvenli
+      var pfxOk = commonPrefixLen(itNorm, nb) >= 10 && (!yearKnown || itYear === year);
+      var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
+      var cand;
+      if (eq) cand = 85;
+      else if (pfxOk) cand = Math.max(75, sim * 0.85);
+      else cand = sim * 0.85;
       if (cand > score) score = cand;
     }
     if (score === 0) continue;
-    if (year && it.year) {
-      if (it.year === year) score += 15;
-      else if (Math.abs(it.year - year) <= 1) score += 8;
-    }
+    if (yearKnown) score += (itYear === year) ? 15 : 8;
     if (wantType === 'movie' && it.kind === 'film') score += 5;
     if (wantType === 'tv' && it.kind === 'series') score += 5;
     if (score > bestScore) {
