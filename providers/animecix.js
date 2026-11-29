@@ -845,8 +845,8 @@ function resolveOkru(embedUrl) {
   if (!m) return Promise.resolve([]);
   return externalGet('https://ok.ru/videoembed/' + m[1], embedHeaders(embedUrl)).then(function (html) {
     var urls = [];
-    var re1 = /\\\"movie\\\"\s*:\s*\{[^}]*?\\\"url\\\"\s*:\s*\\\"([^\\\\"]+)/g;
-    var re2 = /\\\"videos\\\"\s*:\s*\[\s*\{[^}]*?\\\"url\\\"\s*:\s*\\\"([^\\\\"]+)/g;
+    var re1 = /\\\\"movie\\\\"\s*:\s*\{[^}]*?\\\\"url\\\\"\s*:\s*\\\\"([^\\\\"]+)/g;
+    var re2 = /\\\\"videos\\\\"\s*:\s*\[\s*\{[^}]*?\\\\"url\\\\"\s*:\s*\\\\"([^\\\\"]+)/g;
     var mm;
     while ((mm = re1.exec(html)) !== null) urls.push(mm[1]);
     while ((mm = re2.exec(html)) !== null) urls.push(mm[1]);
