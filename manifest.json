@@ -1,30 +1,27 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.6.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online) ve HDFilmDelisi (hdfilmdelisi1.com) akislari.",
+  "version": "1.7.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com) ve HDFilmCehennemi (hdfilmcehennemi.nl) akislari.",
   "scrapers": [
     {
       "id": "animecix",
       "name": "AnimeciX",
-      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime akislari. Tau Video, Sibnet, OK.ru, Dailymotion, Doodstream, Uqload, Vidmoly ve Streamtape kaynaklarini destekler.",
+      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime, dongu ve film akislari.",
       "version": "1.0.0",
       "author": "AnimeciX Scraper",
       "supportedTypes": [
-        "movie",
-        "tv",
         "anime"
       ],
       "filename": "providers/animecix.js",
       "enabled": true,
       "formats": [
-        "mp4",
-        "m3u8"
+        "m3u8",
+        "mp4"
       ],
       "logo": "",
       "contentLanguage": [
-        "tr",
-        "ja"
+        "tr"
       ],
       "limited": false,
       "disabledPlatforms": [],
@@ -33,12 +30,13 @@
     {
       "id": "superfilmizle",
       "name": "SuperFilmIzle",
-      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce film, dizi ve anime akislari. Pilavyer ve embed oynaticilarini HLS (m3u8) olarak cozer, Turkce altyazilari destekler.",
+      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce dublajli film, dizi ve anime akislari.",
       "version": "1.0.0",
       "author": "SuperFilmIzle Scraper",
       "supportedTypes": [
         "movie",
-        "tv"
+        "tv",
+        "anime"
       ],
       "filename": "providers/superfilmizle.js",
       "enabled": true,
@@ -56,12 +54,13 @@
     {
       "id": "filmizyon",
       "name": "FilmIzyon",
-      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce film, dizi ve anime akislari. Vixolity oynaticisini cozer, HLS (m3u8) master playlist ve altyazi izlerini destekler.",
+      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. Vixolity oynatici zincirini (embed token -> AYAR -> HLS master) cozer, coklu kalite ve tr altyazi izlerini destekler.",
       "version": "1.0.0",
       "author": "FilmIzyon Scraper",
       "supportedTypes": [
         "movie",
-        "tv"
+        "tv",
+        "anime"
       ],
       "filename": "providers/filmizyon.js",
       "enabled": true,
@@ -78,8 +77,8 @@
     },
     {
       "id": "cizgimax",
-      "name": "ÇizgiMax",
-      "description": "CizgiMax (cizgimax.online) uzerinden Turkce cizgi film, anime ve dizi akislari. Dzen, Sibnet, np ve VidMoly oynaticilarini HLS/MP4 olarak cozer, Turkce altyazi izlerini destekler.",
+      "name": "CizgiMax",
+      "description": "CizgiMax (cizgimax.online) uzerinden Turkce dublajli cizgi film, anime ve dizi akislari.",
       "version": "1.0.0",
       "author": "CizgiMax Scraper",
       "supportedTypes": [
@@ -113,6 +112,30 @@
         "anime"
       ],
       "filename": "providers/hdfilmdelisi.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "hdfilmcehennemi",
+      "name": "HDFilmCehennemi",
+      "description": "HDFilmCehennemi (hdfilmcehennemi.nl) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. SetPlay/FastPlay oynatici zincirini (admin-ajax get_video_url -> embed XOR -> HLS master) cozer, coklu ses kanali (dublaj + orijinal) ve tr/en altyazi izlerini destekler.",
+      "version": "1.0.0",
+      "author": "HDFilmCehennemi Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/hdfilmcehennemi.js",
       "enabled": true,
       "formats": [
         "m3u8"
