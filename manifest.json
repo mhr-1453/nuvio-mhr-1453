@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.7.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com) ve HDFilmCehennemi (hdfilmcehennemi.nl) akislari.",
+  "version": "1.8.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com) ve PowerSinema (m3u listesi) akislari.",
   "scrapers": [
     {
       "id": "animecix",
@@ -126,24 +126,25 @@
       "supportsExternalPlayer": true
     },
     {
-      "id": "hdfilmcehennemi",
-      "name": "HDFilmCehennemi",
-      "description": "HDFilmCehennemi (hdfilmcehennemi.nl) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. SetPlay/FastPlay oynatici zincirini (admin-ajax get_video_url -> embed XOR -> HLS master) cozer, coklu ses kanali (dublaj + orijinal) ve tr/en altyazi izlerini destekler.",
-      "version": "1.0.1",
-      "author": "HDFilmCehennemi Scraper",
+      "id": "powersinema",
+      "name": "PowerSinema",
+      "description": "PowerSinema m3u listesi uzerinden Turkce dublajli ve altyazili film ve dizi akislari. Eslestirme tamamen IMDb kimligi uzerinden birebir yapilir (baslik benzerligi kullanilmaz, yanlis kaynak karisikligi olmaz). Vixolity HLS8 master playlist coklu kalite, tr/en cift ses kanali ve altyazi izlerini destekler.",
+      "version": "1.0.0",
+      "author": "PowerSinema Scraper",
       "supportedTypes": [
         "movie",
         "tv",
         "anime"
       ],
-      "filename": "providers/hdfilmcehennemi.js",
+      "filename": "providers/powersinema.js",
       "enabled": true,
       "formats": [
         "m3u8"
       ],
       "logo": "",
       "contentLanguage": [
-        "tr"
+        "tr",
+        "en"
       ],
       "limited": false,
       "disabledPlatforms": [],
