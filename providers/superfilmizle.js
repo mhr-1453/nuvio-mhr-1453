@@ -289,7 +289,23 @@ function diceSimilarity(a, b) {
   return (2 * hits) / (a.length - 1 + b.length - 1);
 }
 
-/** Kart listesinden hedef basligi bulur (birebir > icerme > benzerlik; yil ek puan). */
+/** Iki normalize edilmis adin ortak baslangic uzunlugu. */
+function commonPrefixLen(a, b) {
+  var n = Math.min(a.length, b.length);
+  var p = 0;
+  while (p < n && a.charAt(p) === b.charAt(p)) p++;
+  return p;
+}
+
+/**
+ * Kart listesinden hedef basligi bulur (birebir > icerme > benzerlik; yil ek puan).
+ * KAYNAK KARISIKLIGI KORUMASI:
+ *  - Kart yili ile hedef yil farki 1 yildan fazlaysa aday tamamen elenir.
+ *  - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir.
+ *  - Turkce/Ingilizce ad farkliligi icin: >= 10 karakter ortak on ek yalnizca
+ *    birebir yil eslesmesinde kabul edilir.
+ *  - Hicbir aday emin sekilde eslesmezse null doner (akis vermemek iyidir).
+ */
 function pickBestCard(cards, names, year) {
   var best = null;
   var bestScore = -1;
@@ -297,22 +313,26 @@ function pickBestCard(cards, names, year) {
     var card = cards[i];
     var a = normalizeTitle(card.title);
     if (!a) continue;
+    var cardYear = parseInt(card.year, 10);
+    var yearKnown = !isNaN(cardYear) && !!year;
+    if (yearKnown && Math.abs(cardYear - year) > 1) continue;
     var nameScore = 0;
     for (var n = 0; n < names.length; n++) {
       var b = normalizeTitle(names[n]);
       if (!b) continue;
-      if (a === b) nameScore = Math.max(nameScore, 100);
-      else if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
+      if (a === b) { nameScore = Math.max(nameScore, 100); continue; }
+      // Turkce ad farkliligi: uzun ortak on ek yalnizca birebir yilde guvenli
+      if (commonPrefixLen(a, b) >= 10 && (!yearKnown || cardYear === year)) {
+        nameScore = Math.max(nameScore, 75);
+        continue;
+      }
+      if (yearKnown && cardYear !== year) continue; // gevsek eslesme kapali
+      if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
       else if (diceSimilarity(a, b) >= 0.7) nameScore = Math.max(nameScore, 70);
     }
     if (nameScore === 0) continue;
-    var yearScore = 0;
-    var cardYear = parseInt(card.year, 10);
-    if (!isNaN(cardYear) && year) {
-      if (cardYear === year) yearScore = 20;
-      else if (Math.abs(cardYear - year) <= 1) yearScore = 10;
-    }
-    var score = nameScore + yearScore;
+    var score = nameScore;
+    if (yearKnown) score += (cardYear === year) ? 20 : 10;
     if (score > bestScore) { bestScore = score; best = card; }
   }
   return bestScore >= 70 ? best : null;
