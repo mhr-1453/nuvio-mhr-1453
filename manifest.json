@@ -129,7 +129,7 @@
       "id": "hdfilmcehennemi",
       "name": "HDFilmCehennemi",
       "description": "HDFilmCehennemi (hdfilmcehennemi.nl) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. SetPlay/FastPlay oynatici zincirini (admin-ajax get_video_url -> embed XOR -> HLS master) cozer, coklu ses kanali (dublaj + orijinal) ve tr/en altyazi izlerini destekler.",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "HDFilmCehennemi Scraper",
       "supportedTypes": [
         "movie",
