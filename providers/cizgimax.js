@@ -374,7 +374,7 @@ function blocksByClass(html, cls) {
   while ((m = re.exec(html)) !== null) {
     var tag = m[1];
     var start = m.index + m[0].length;
-    var closeRe = new RegExp('</' + tag + '>', 'gi');
+    var closeRe = new RegExp('<\\/' + tag + '>', 'gi');
     var depth = 1, mm;
     var end = html.length;
     closeRe.lastIndex = start;
@@ -794,7 +794,7 @@ function resolveIframeServer(srv) {
       if (s.ok) { s.label = srv.label; return s; }
     }
     // 3) Govdede gomulu iframe arastir
-    var im = /<iframe[^>]*src="(https?:\/\/[^"]+)"/i.exec(body);
+    var im = /<iframe[^>]*src="(https?:\/\/([^"]+))"/i.exec(body);
     if (im) {
       return resolveEmbedPage(decodeEntities(im[1])).then(function (r) {
         r.label = srv.label;
@@ -1031,6 +1031,26 @@ function urlKind(url) {
   return '';
 }
 
+/** Iki normalize edilmis adin ortak baslangic uzunlugu. */
+function commonPrefixLen(a, b) {
+  var n = Math.min(a.length, b.length);
+  var p = 0;
+  while (p < n && a.charAt(p) === b.charAt(p)) p++;
+  return p;
+}
+
+/**
+ * Kart listesinden hedef basligi bulur.
+ * KAYNAK KARISIKLIGI KORUMASI (yanlis icerik oynatmayi onler):
+ *  - Kart yili ile hedef yil ikisi de biliniyorsa ve fark 1 yildan fazlaysa
+ *    aday tamamen elenir (Iron Man 2008 filmi -> Iron Man 1994 dizisi hatasi).
+ *  - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir;
+ *    icerme/dice gibi gevsek eslesmeler bu durumda kullanilmaz.
+ *  - Turkce/Ingilizce ad farkliligi icin: >= 10 karakter ortak on ek yalnizca
+ *    birebir yil eslesmesinde kabul edilir (yil farki varsa gecersiz).
+ *  - Eslesen hicbir aday yoksa null doner: akis vermemek, yanlis icerik
+ *    vermekten her zaman iyidir.
+ */
 function pickBestItem(items, names, year, wantKind) {
   var best = null;
   var bestScore = -1;
@@ -1038,12 +1058,21 @@ function pickBestItem(items, names, year, wantKind) {
     var item = items[i];
     var a = normalizeTitle(item.title);
     if (!a) continue;
+    var cardYear = parseInt(item.year, 10);
+    var yearKnown = !isNaN(cardYear) && !!year;
+    if (yearKnown && Math.abs(cardYear - year) > 1) continue;
     var nameScore = 0;
     for (var n = 0; n < names.length; n++) {
       var b = normalizeTitle(names[n]);
       if (!b) continue;
-      if (a === b) nameScore = Math.max(nameScore, 100);
-      else if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
+      if (a === b) { nameScore = Math.max(nameScore, 100); continue; }
+      // Turkce ad farkliligi: uzun ortak on ek yalnizca birebir yilde guvenli
+      if (commonPrefixLen(a, b) >= 10 && (!yearKnown || cardYear === year)) {
+        nameScore = Math.max(nameScore, 75);
+        continue;
+      }
+      if (yearKnown && cardYear !== year) continue; // gevsek eslesme kapali
+      if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
       else if (diceSimilarity(a, b) >= 0.7) nameScore = Math.max(nameScore, 70);
     }
     if (nameScore === 0) continue;
@@ -1052,11 +1081,7 @@ function pickBestItem(items, names, year, wantKind) {
     // tur eslesmesi tercih edilir ama tek basina eleme yapmaz
     if (wantKind && itemKind === 'episode' && wantKind !== 'episode') score -= 15;
     if (itemKind === 'series') score += 5;
-    var cardYear = parseInt(item.year, 10);
-    if (!isNaN(cardYear) && year) {
-      if (cardYear === year) score += 20;
-      else if (Math.abs(cardYear - year) <= 1) score += 10;
-    }
+    if (yearKnown) score += (cardYear === year) ? 20 : 10;
     if (score > bestScore) { bestScore = score; best = item; }
   }
   return bestScore >= 70 ? best : null;
