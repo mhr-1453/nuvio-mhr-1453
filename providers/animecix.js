@@ -490,10 +490,24 @@ function diceSimilarity(a, b) {
   return (2 * hits) / (a.length - 1 + b.length - 1);
 }
 
+/** Iki normalize edilmis adin ortak baslangic uzunlugu. */
+function commonPrefixLen(a, b) {
+  var n = Math.min(a.length, b.length);
+  var p = 0;
+  while (p < n && a.charAt(p) === b.charAt(p)) p++;
+  return p;
+}
+
 /**
  * Arama sonucu listesinden hedef basligi bulur.
  * Oncelik: birebir eslesme (100) > icerme (80) > benzerlik >= 0.7 (70).
  * Yil eslesmesi ek puan verir (eslesen yil +20, ±1 yil +10).
+ * KAYNAK KARISIKLIGI KORUMASI:
+ *  - Sonuc yili ile hedef yil farki 1 yildan fazlaysa aday tamamen elenir.
+ *  - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir.
+ *  - Ad dili farkliligi icin: >= 10 karakter ortak on ek yalnizca birebir yil
+ *    eslesmesinde kabul edilir.
+ *  - Hicbir aday emin sekilde eslesmezse null doner (akis vermemek iyidir).
  */
 function pickBestMatch(results, names, year) {
   var best = null;
@@ -501,6 +515,9 @@ function pickBestMatch(results, names, year) {
   for (var i = 0; i < results.length; i++) {
     var r = results[i];
     if (!r || typeof r.id === 'undefined') continue;
+    var rYear = parseInt(r.year, 10);
+    var yearKnown = !isNaN(rYear) && !!year;
+    if (yearKnown && Math.abs(rYear - year) > 1) continue;
     var candidates = [r.name, r.name_romanji, r.name_english, r.original_title];
     var nameScore = 0;
     for (var c = 0; c < candidates.length; c++) {
@@ -509,19 +526,20 @@ function pickBestMatch(results, names, year) {
       for (var n = 0; n < names.length; n++) {
         var b = normalizeTitle(names[n]);
         if (!b) continue;
-        if (a === b) nameScore = Math.max(nameScore, 100);
-        else if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
+        if (a === b) { nameScore = Math.max(nameScore, 100); continue; }
+        // Ad dili farkliligi: uzun ortak on ek yalnizca birebir yilde guvenli
+        if (commonPrefixLen(a, b) >= 10 && (!yearKnown || rYear === year)) {
+          nameScore = Math.max(nameScore, 75);
+          continue;
+        }
+        if (yearKnown && rYear !== year) continue; // gevsek eslesme kapali
+        if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) nameScore = Math.max(nameScore, 80);
         else if (diceSimilarity(a, b) >= 0.7) nameScore = Math.max(nameScore, 70);
       }
     }
     if (nameScore === 0) continue;
-    var yearScore = 0;
-    var rYear = parseInt(r.year, 10);
-    if (!isNaN(rYear) && year) {
-      if (rYear === year) yearScore = 20;
-      else if (Math.abs(rYear - year) <= 1) yearScore = 10;
-    }
-    var score = nameScore + yearScore;
+    var score = nameScore;
+    if (yearKnown) score += (rYear === year) ? 20 : 10;
     if (score > bestScore) {
       bestScore = score;
       best = r;
@@ -827,8 +845,8 @@ function resolveOkru(embedUrl) {
   if (!m) return Promise.resolve([]);
   return externalGet('https://ok.ru/videoembed/' + m[1], embedHeaders(embedUrl)).then(function (html) {
     var urls = [];
-    var re1 = /\\\\"movie\\\\"\s*:\s*\{[^}]*?\\\\"url\\\\"\s*:\s*\\\\"([^\\\\"]+)/g;
-    var re2 = /\\\\"videos\\\\"\s*:\s*\[\s*\{[^}]*?\\\\"url\\\\"\s*:\s*\\\\"([^\\\\"]+)/g;
+    var re1 = /\\\"movie\\\"\s*:\s*\{[^}]*?\\\"url\\\"\s*:\s*\\\"([^\\\\"]+)/g;
+    var re2 = /\\\"videos\\\"\s*:\s*\[\s*\{[^}]*?\\\"url\\\"\s*:\s*\\\"([^\\\\"]+)/g;
     var mm;
     while ((mm = re1.exec(html)) !== null) urls.push(mm[1]);
     while ((mm = re2.exec(html)) !== null) urls.push(mm[1]);
@@ -1237,4 +1255,3 @@ if (typeof module !== 'undefined' && module.exports) {
 } else {
   global.AnimeciXScraperModule = { getStreams: getStreams };
 }
-
