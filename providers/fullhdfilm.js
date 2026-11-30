@@ -12,13 +12,24 @@
 //
 // VIDEO ZINCIRI (JS ile yuklenir, statik HTML'de YOKTUR)
 //   1. Sayfada window.videoAjax = { ajaxurl: '.../wp-admin/admin-ajax.php', nonce: '...' }
-//      Kaynak sekmeleri: onclick="Change_Source('<postPart>','<playerAdi>')"
+//      Kaynak sekmeleri: onclick="Change_Source('<postPart>','<playerAdi>','<partKey>')"
 //   2. POST admin-ajax.php  action=get_video_url -> { data: { url: '<embed>' } }
 //      (orn. setplay.sbs/player/?t=...)
-//   3. Embed HTML'i: SPG.cerceve("b2", A, B) -> base64(A) XOR base64(B) = gercek oynatici URL
-//      (orn. fastplay.mom/video/<id>)
-//   4. Oynatici sayfasi: window.FSP = { stream: '/manifests/<id>/master.txt?verify=...',
-//                                       type: 'hls', tracks: [altyazilar] }
+//      SURUM 1.0.4 DUZELTMESI: kaynak sekmeleri artik uc argumanli —
+//        Change_Source('<postPart>','<player>','<partKey>')
+//      partKey ('turkcedublaj' / 'turkcealtyazi') admin-ajax isteginde
+//      part_key alanina yazilir; bos gonderilirse sunucu
+//      {"success":false,"data":{"message":"Video not found"}} doner
+//      (kullanicida 404 olarak gorundu). Ayri dil sekmeleri ayri akislardir.
+//   3. Embed HTML'i (surum 1.0.4, YENI AKIS): SetPlay artik kendi sayfasinda
+//      oynaticiyi barindirir. Sayfada window.STP = { stream: 'manifest.php?t=...',
+//      title, tracks: [...] } bulunur; stream GORELI yoldur ve setplay origin'i
+//      uzerinden https://setplay.sbs/manifest.php?t=... biciminde cozulur.
+//      window.SPG_A = { acik, hedef, sp, spT } aynen durur; SPG kutuphanesi
+//      ayni origin XHR/fetch isteklerine X-Sp ekler (n = spT + gecen saniye).
+//      Eski yedek zincir (SPG.cerceve XOR -> fastplay.mom + window.FSP)
+//      destegi korunur: FSP bulunamazsa cerceve/iframe cozumu denenir.
+//   4. (yedek zincir) fastplay oynatici sayfasi: window.FSP = { stream: ... }
 //   5. Manifest = M3U8 (HLS master). SU BASLIKLARI ZORUNLUDUR:
 //        Referer / Origin : fastplay kok dizini (https://fastplay.mom/)
 //        X-Sp : <spT>.<rnd36>.<fnv1a(sp + '|' + spT + '|' + r)>
@@ -27,12 +38,21 @@
 //          segment sunuculari toleranslidir. X-Sp olmadan manifest 404 doner!
 //      Segmentler MPEG-TS icerigi ama .png uzantili (CDN maskesi, srv.*.cfd)
 //      ve onlarda da X-Sp zorunlu — akis header'lari tum isteklere uygulanir.
-//   6a. X-SP r DEGERI TEKRAR KULLANILAMAZ (canli dogrulandi): ayni X-Sp ile
-//      master okunup ayni degerle varyanta gecilirse 404 doner. Bu yuzden
-//      oynaticiya akis URL'si olarak MASTER degil EN IYI VARYANT verilir ve
-//      X-Sp header'i hicbir onceki istekte kullanilmamis taze r ile uretilir.
-//      Varyant -> ayni X-Sp ile segmentler sorunsuz (segment sunuculari
-//      toleransli); VTT altyazilari (srv.*.cfd) header'siz bile acilir.
+//   6a. SES YAPISI (surum 1.0.3, ffprobe ile dogrulandi): video~video.txt
+//      playlist'inin TS segmentlerinde YALNIZCA H.264 video vardir (ses yok!).
+//      Ses, master'daki AUDIO grubundaki ayri playlist'lerde akar
+//      (tur~audio.txt / eng~audio.txt -> srv.*.cfd/<dil>/seg_XXX.png, AAC).
+//      Bu yuzden oynaticiya MASTER URL verilir: oynatici master'i okuyup
+//      video + ses grubunu (Turkce DEFAULT=AUTOSELECT) kendisi kurar.
+//      Varyant-only akis SESSIZ VIDEO oynatir — asla kullanma!
+//   6b. X-SP / KORUMA MODLARI (canli izleme): sunucu koruma modu gun icinde
+//      degisebiliyor: (a) X-Sp zorunlu + r tek kullanimlik, (b) yalnizca
+//      verify token, X-Sp serbest, (c) tamamen acik. Mod (a)'da ayni X-Sp ile
+//      ikinci manifest istegi 404 doner; bu durumda statik header'li bir
+//      oynatici icin yapilabilecek bir sey yoktur (sitenin kendi oynatıcisi
+//      her istekte taze r uretir). Mod (b)/(c)'de master URL + taze X-Sp ile
+//      oynatma calisir. Segment sunuculari (srv.*.cfd) her modda toleranslidir;
+//      VTT altyazilari (srv.*.cfd) header'siz bile acilir.
 //   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
 //      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
 //      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
@@ -329,17 +349,21 @@ function extractVideoAjax(html) {
   };
 }
 
-/** Sayfadan kaynak sekmelerini cozer: onclick="Change_Source('<postPart>','<player>')". */
+/** Sayfadan kaynak sekmelerini cozer: onclick="Change_Source('<postPart>','<player>','<partKey>')".
+ *  Surum 1.0.4: ucuncu arguman (partKey / dil secimi) artik zorunlu veri; ayni
+ *  postPart+player cifti farkli partKey'lerle birden fazla kez gelebilir
+ *  (turkcedublaj + turkcealtyazi) — her biri ayri kaynak olarak tutulur. */
 function parsePlayerTabs(html) {
   var tabs = [];
   var seen = {};
-  var re = new RegExp('Change_Source[(' + '][' + APOS + ']([0-9]+)[' + APOS + '][,][' + WS + ']*[' + APOS + ']([^' + APOS + ']*)[' + APOS + ']', 'g');
+  var re = new RegExp('Change_Source[(' + '][' + APOS + ']([0-9]+)[' + APOS + '][,][' + WS + ']*[' + APOS + ']([^' + APOS + ']*)[' + APOS + ']([' + WS + ']*[,][' + WS + ']*[' + APOS + ']([^' + APOS + ']*)[' + APOS + '])?', 'g');
   var m;
   while ((m = re.exec(html)) !== null) {
-    var key = m[1] + '::' + m[2];
+    var partKey = m[4] || '';
+    var key = m[1] + '::' + m[2] + '::' + partKey;
     if (seen[key]) continue;
     seen[key] = true;
-    tabs.push({ postPart: parseInt(m[1], 10), player: m[2] });
+    tabs.push({ postPart: parseInt(m[1], 10), player: m[2], partKey: partKey });
   }
   if (!tabs.length) {
     // yedek: data-part bloklari + dilv sekmeleri
@@ -361,14 +385,16 @@ function parsePlayerTabs(html) {
 // 5) Video zinciri: admin-ajax -> embed -> SPG XOR -> FSP -> HLS manifest
 // ==========================================================================================
 
-/** 2. adim: admin-ajax uzerinden embed URL'si. */
+/** 2. adim: admin-ajax uzerinden embed URL'si.
+ *  Surum 1.0.4: part_key artik sekmenin partKey degeri (turkcedublaj vb.);
+ *  bos part_key sunucuda "Video not found" dondurur. */
 function getEmbedUrl(ajax, tab, referer) {
   return postAjax(ajax.ajaxurl, {
     action: 'get_video_url',
     nonce: ajax.nonce,
     post_id: tab.postPart,
     player_name: tab.player,
-    part_key: '',
+    part_key: tab.partKey || '',
   }, referer).then(function (j) {
     if (j && j.success && j.data && j.data.url) return { embedUrl: j.data.url };
     return { error: 'ajax basarisiz' };
@@ -378,9 +404,13 @@ function getEmbedUrl(ajax, tab, referer) {
 }
 
 function parseFspConfig(html) {
-  // FSP blogu '\n};' ile kapanir; blok icindeki yorumlar { } icerdiginden
+  // Surum 1.0.4: SetPlay artik oynatici sayfasini kendisi barindiriyor —
+  // window.FSP yerine window.STP blogu (stream: 'manifest.php?t=...', goreli yol,
+  // setplay origin'i uzerinden cozulur; type alan YOK, tracks dizi ayni bicim).
+  // Eski FSP blogu da desteklenmeye devam eder (fastplay.mom yedek zinciri).
+  // FSP/STP blogu '\n};' ile kapanir; blok icindeki yorumlar { } icerdiginden
   // tembel eslesme ilk } 'de kesilir (surum 1.0.2: kapanis '\n};' zorunlu).
-  var re = new RegExp('window[.]FSP[' + WS + ']*[=][' + WS + ']*([{][^]*?[' + NL + '][}])', 'i');
+  var re = new RegExp('window[.](?:FSP|STP)[' + WS + ']*[=][' + WS + ']*([{][^]*?[' + NL + '][}])', 'i');
   var m = re.exec(html);
   if (!m) return null;
   var raw = m[1];
@@ -848,6 +878,7 @@ function makeStream(nameSuffix, url, quality, headers, subtitles, title) {
     name: '⌜ FullHDFilm ⌟ | ' + nameSuffix,
     title: title || '',
     url: url,
+    type: 'hls',
     quality: quality || 'auto',
     size: 'Unknown',
     headers: headers,
@@ -913,7 +944,8 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
     var streams = [];
     for (var r = 0; r < results.length; r++) {
       var res = results[r];
-      var suffix = 'Kaynak ' + (r + 1) + (res.tab && res.tab.player ? ': ' + res.tab.player : '');
+      var partLabel = (res.tab && res.tab.partKey) ? ' (' + res.tab.partKey + ')' : '';
+      var suffix = 'Kaynak ' + (r + 1) + (res.tab && res.tab.player ? ': ' + res.tab.player + partLabel : '');
       if (!res.manifest) {
         console.log(logPrefix + ' ' + suffix + ' cozulemedi: ' + (res.error || 'bilinmeyen'));
         continue;
@@ -942,13 +974,16 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
         playHeaders['X-Sp'] = makeXSp(res.spg.sp, res.spg.spT);
       }
 
-      // AKIS URL'SI: master DEGIL, en iyi VARYANT playlist'i (surum 1.0.2).
-      // FASTPLAY X-SP KURALI (canli dogrulandi): X-Sp'nin r bileseni hicbir
-      // URL'de tekrar kullanilamaz — oynatici sabit header ile master'i actiktan
-      // sonra ayni X-Sp ile varyanta gecemez (404). Oysa varyant'a taze X-Sp ile
-      // girip ayni X-Sp ile segment cekmek calisir (segment sunuculari toleransli;
-      // 3 segment 200). Varyant playlist'i varsayilan (Turkce) ses grubunu tasir.
-      var streamUrl = topVariant ? absoluteUrl(manifest.url, topVariant.url) : manifest.url;
+      // AKIS URL'SI: MASTER playlist (surum 1.0.3).
+      // SES YAPISI (ffprobe ile dogrulandi): video~video.txt TS segmentlerinde
+      // yalnizca H.264 video var — SES YOK. Ses, yalnizca master'daki AUDIO
+      // grubunda tanimli (tur~audio.txt / eng~audio.txt, AAC, Turkce DEFAULT).
+      // Varyant verilirse oynatici SESSIZ video oynatir; master verilirse
+      // oynatici video + ses grubunu + altyazi izlerini kendisi kurar.
+      // (Surum 1.0.2'nin "X-Sp r tek kullanimlik" varyant tercihi, sunucu
+      // koruma modu gun icinde degistigi ve varyant'in sessiz oldugu
+      // anlasildigi icin terk edildi — bkz. dosya basindaki 6a/6b notlari.)
+      var streamUrl = manifest.url;
 
       // verify token durumu raporlanir (saat farki olabilir: HTTP 200 donen
       // token pratikte gecerlidir; 404/410'da tabTask zinciri tazeler)
