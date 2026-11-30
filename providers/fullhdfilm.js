@@ -390,7 +390,7 @@ function parseFspConfig(html) {
   // tracks dizisi duz nesnelerden olusur; ilk ']' + ',' + yeni satir dizinin sonudur.
   // DIKKAT: literal [ ve ] karakterleri '[[]' / '[^]*?' biciminde KULLANILMAZ —
   // '[[^]*?]' JS tarafindan '[ ve ^ karakterlerinden olusan sinif *? ]' olarak
-  // yanlis parse edilir (surum 1.0.2: kanitlanmis \\s\\S*? deseni kullanilir).
+  // yanlis parse edilir (surum 1.0.2: kanitlanmis \\[\\s\\S]*?\\] deseni kullanilir).
   var tracksRe = new RegExp('tracks\\s*:\\s*(\\[[\\s\\S]*?\\])\\s*,\\s*\\n', 'i');
   var sm = streamRe.exec(raw);
   var tm = typeRe.exec(raw);
