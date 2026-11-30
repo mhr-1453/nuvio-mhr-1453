@@ -24,13 +24,17 @@
 //        X-Sp : <spT+n>.<rnd36>.<fnv1a(sp+'|'+n+'|' + r)>
 //          sp & spT degerleri sayfadaki window.SPG_A = { sp, spT } icerisindedir.
 //      X-Sp olmadan manifest 404 doner!
+//   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
+//      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
+//      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
+//      algilanirsa ajax -> embed -> fastplay zinciri bir kez daha tazelenip
+//      yeni tokenla yeniden denenir (surum 1.0.1, --server proxy mantigi).
 //
 // ESLESME KORUMASI (kaynak karisikligi):
 //   - Arama sonucu ilk kart yerine EN IYI aday secilir.
 //   - Kart yili ile hedef yil farki 1 yildan fazlaysa aday tamamen elenir.
 //   - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir.
 //   - Uzun ortak on ek yalnizca birebir yil eslesmesinde kabul edilir.
-//   - URL slug'i bagimsiz kimlik sinyali olarak da eslesmeye girer.
 //   - Hicbir aday emin sekilde eslesmezse null doner (akis vermemek iyidir).
 //
 // Nuvio sozlesmesi: module.exports = { getStreams }
@@ -407,6 +411,20 @@ function extractSpgConfig(html) {
   }
 }
 
+/**
+ * verify=<epoch>- tokeninin kalan omrunu hesaplar.
+ * FASTPLAY KURALI: manifest URL'sindeki verify tokeni ~11 saat gecerli; suresi
+ * dolan token 404/410 dondurur. Bu bilgiyle bayat token tazeleme tetiklenir.
+ */
+function verifyTokenInfo(manifestUrl) {
+  var m = /verify=(\d+)-/.exec(String(manifestUrl || ''));
+  if (!m) return null;
+  var exp = parseInt(m[1], 10);
+  if (!exp) return null;
+  var now = Math.floor(Date.now() / 1000);
+  return { expiresEpoch: exp, secondsLeft: exp - now, expired: (exp - now) < 0 };
+}
+
 /** Manifest'i X-Sp kanit basligi ile ceker ve master playlist olarak cozumler. */
 function fetchManifest(manifestUrl, refererUrl, spg) {
   var headers = {
@@ -420,6 +438,7 @@ function fetchManifest(manifestUrl, refererUrl, spg) {
     extraHeaders: headers,
   }).then(function (r) {
     var out = { url: manifestUrl, status: r.status, variants: [], subtitles: [], audio: [], isMaster: false };
+    out.verify = verifyTokenInfo(manifestUrl);
     if (r.status !== 200) {
       out.error = 'Manifest HTTP ' + r.status;
       return out;
@@ -430,7 +449,9 @@ function fetchManifest(manifestUrl, refererUrl, spg) {
       out.preview = text.substring(0, 120);
       return out;
     }
-    return parseMasterPlaylist(manifestUrl, text);
+    var parsed = parseMasterPlaylist(manifestUrl, text);
+    parsed.verify = out.verify;
+    return parsed;
   });
 }
 
@@ -647,6 +668,13 @@ function commonPrefixLen(a, b) {
   return p;
 }
 
+/**
+ * Arama kartlari icinden en iyi eslesmeyi secer (yil kapili).
+ *  - Yil farki > 1 olan aday tamamen elenir.
+ *  - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir.
+ *  - >= 10 karakter ortak on ek yalnizca birebir yil eslesmesinde kabul edilir.
+ *  - Emin eslesme yoksa null doner (yanlis icrik oynatmaktan iyidir).
+ */
 /** Kart URL'sindeki slug'i normalize eder: /moana-izle-1/ -> 'moana'; /mad-max-fury-road/ -> 'madmaxfuryroad'. */
 function slugOfCard(url) {
   var s = String(url || '').replace(/^https?:\/\/[^/]+/, '');
@@ -664,15 +692,6 @@ function slugOfCard(url) {
   return kept.join('');
 }
 
-/**
- * Arama kartlari icinden en iyi eslesmeyi secer (yil kapili).
- *  - Yil farki > 1 olan aday tamamen elenir.
- *  - Yil farki tam 1 olan adaylarda yalnizca birebir ad eslesmesi kabul edilir.
- *  - >= 10 karakter ortak on ek yalnizca birebir yil eslesmesinde kabul edilir.
- *  - URL slug'i bagimsiz kimlik sinyali: Turkce ceviri basligi farkli olsa bile
- *    slug birebir eslesirse aday guclu puan alir.
- *  - Emin eslesme yoksa null doner (yanlis icrik oynatmaktan iyidir).
- */
 function pickBestCard(cards, names, year) {
   var best = null;
   var bestScore = 0;
@@ -822,13 +841,29 @@ function absoluteUrl(base, rel) {
   return base.substring(0, cut + 1) + rel;
 }
 
-/** Tek bir kaynak sekmesi (player) icin cozum gorevi. */
-function tabTask(ajax, tab, pageUrl) {
+/** Tek bir kaynak sekmesi (player) icin cozum gorevi (bayat tokende zinciri tazeler). */
+function tabTask(ajax, tab, pageUrl, logPrefix) {
   return getEmbedUrl(ajax, tab, pageUrl).then(function (emb) {
     if (!emb.embedUrl) return { tab: tab, error: emb.error || 'embed bulunamadi' };
     return resolveEmbed(emb.embedUrl, pageUrl, 0).then(function (res) {
       res.tab = tab;
-      return res;
+      // verify tokeni ~11 saatte suresi doluyor: sunucu gercekten reddettiginde
+      // (404/410) tum zinciri (ajax -> embed -> fastplay) bir kez tazeleyip
+      // yeni tokenla yeniden dener (CLI --server mantigi). NOT: yerel saat
+      // sunucu saatinden ileri olabileceginden yalnizca 404/410'a guvenilir;
+      // token "saate gore dolmus" olsa bile HTTP 200 donuyorsa token gecerlidir.
+      var man = res.manifest;
+      var stale = man && (man.status === 404 || man.status === 410);
+      if (!stale) return res;
+      console.log(logPrefix + ' ' + (tab.player || 'kaynak') + ' manifest reddedildi (HTTP ' +
+        (man.status || '?') + ') -> zincir tazeleniyor');
+      return getEmbedUrl(ajax, tab, pageUrl).then(function (emb2) {
+        if (!emb2.embedUrl) return res;
+        return resolveEmbed(emb2.embedUrl, pageUrl, 0).then(function (res2) {
+          res2.tab = tab;
+          return res2;
+        });
+      });
     });
   });
 }
@@ -849,7 +884,7 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
   var tasks = [];
   var maxTabs = Math.min(tabs.length, 3);
   for (var i = 0; i < maxTabs; i++) {
-    tasks.push(tabTask(ajax, tabs[i], pageUrl));
+    tasks.push(tabTask(ajax, tabs[i], pageUrl, logPrefix));
   }
 
   return Promise.all(tasks).then(function (results) {
@@ -881,6 +916,16 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
       }
       if (res.spg && res.spg.sp) {
         playHeaders['X-Sp'] = makeXSp(res.spg.sp, res.spg.spT);
+      }
+
+      // verify token durumu raporlanir (saat farki olabilir: HTTP 200 donen
+      // token pratikte gecerlidir; 404/410'da tabTask zinciri tazeler)
+      if (manifest.verify) {
+        var hrs = Math.round(manifest.verify.secondsLeft / 360) / 10;
+        console.log(logPrefix + ' ' + suffix + ' verify token: ' +
+          (manifest.verify.expired
+            ? 'yerel saate gore dolmus (' + hrs + ' saat; HTTP 200 ise gecerli)'
+            : hrs + ' saat gecerli'));
       }
 
       // altyazilar: manifest HLS izleri + FSP tracks (vtt)
