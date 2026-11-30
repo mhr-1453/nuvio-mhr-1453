@@ -20,10 +20,19 @@
 //   4. Oynatici sayfasi: window.FSP = { stream: '/manifests/<id>/master.txt?verify=...',
 //                                       type: 'hls', tracks: [altyazilar] }
 //   5. Manifest = M3U8 (HLS master). SU BASLIKLARI ZORUNLUDUR:
-//        Referer / Origin : fastplay oynatici sayfasi (origin)
-//        X-Sp : <spT+n>.<rnd36>.<fnv1a(sp+'|'+n+'|' + r)>
+//        Referer / Origin : fastplay kok dizini (https://fastplay.mom/)
+//        X-Sp : <spT>.<rnd36>.<fnv1a(sp + '|' + spT + '|' + r)>
 //          sp & spT degerleri sayfadaki window.SPG_A = { sp, spT } icerisindedir.
-//      X-Sp olmadan manifest 404 doner!
+//          master icin n TAM OLARAK spT olmalidir (surum 1.0.2 formulu);
+//          segment sunuculari toleranslidir. X-Sp olmadan manifest 404 doner!
+//      Segmentler MPEG-TS icerigi ama .png uzantili (CDN maskesi, srv.*.cfd)
+//      ve onlarda da X-Sp zorunlu — akis header'lari tum isteklere uygulanir.
+//   6a. X-SP r DEGERI TEKRAR KULLANILAMAZ (canli dogrulandi): ayni X-Sp ile
+//      master okunup ayni degerle varyanta gecilirse 404 doner. Bu yuzden
+//      oynaticiya akis URL'si olarak MASTER degil EN IYI VARYANT verilir ve
+//      X-Sp header'i hicbir onceki istekte kullanilmamis taze r ile uretilir.
+//      Varyant -> ayni X-Sp ile segmentler sorunsuz (segment sunuculari
+//      toleransli); VTT altyazilari (srv.*.cfd) header'siz bile acilir.
 //   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
 //      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
 //      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
@@ -179,11 +188,16 @@ function fnv1a(str) {
   return h.toString(16);
 }
 
-/** X-Sp: <spT+n>.<rastgele36>.<fnv1a(sp+'|'+n+'|'+r)> — n = guncel epoch saniye. */
+/**
+ * X-Sp kanit basligi (surum 1.0.2, yeni scraper formulu):
+ *   X-Sp = <spT>.<rastgele36>.<fnv1a(sp + '|' + spT + '|' + r)>
+ * master (fastplay.mom) icin n TAM OLARAK spT olmalidir; segment sunuculari
+ * toleranslidir. (Eski formul n=guncel epoch idi; sunucu su an ikisini de
+ * kabul etse de spT her kosulda birebir dogru oldugu icin buna gecildi.)
+ */
 function makeXSp(sp, spT) {
-  var n = Math.floor(Date.now() / 1000);
   var r = Math.floor(Math.random() * 2176782336).toString(36);
-  return n + '.' + r + '.' + fnv1a(sp + '|' + n + '|' + r);
+  return spT + '.' + r + '.' + fnv1a(sp + '|' + spT + '|' + r);
 }
 
 // ==========================================================================================
@@ -364,14 +378,20 @@ function getEmbedUrl(ajax, tab, referer) {
 }
 
 function parseFspConfig(html) {
-  var re = new RegExp('window[.]FSP[' + WS + ']*[=][' + WS + ']*([{][^]*?[}])[)];', 'i');
+  // FSP blogu '\n};' ile kapanir; blok icindeki yorumlar { } icerdiginden
+  // tembel eslesme ilk } 'de kesilir (surum 1.0.2: kapanis '\n};' zorunlu).
+  var re = new RegExp('window[.]FSP[' + WS + ']*[=][' + WS + ']*([{][^]*?[' + NL + '][}])', 'i');
   var m = re.exec(html);
   if (!m) return null;
   var raw = m[1];
   var cfg = { stream: null, type: null, tracks: [] };
   var streamRe = new RegExp('stream:[ ' + WS + DQ + ']*[' + DQ + ']([^' + DQ + ']*)[' + DQ + ']', 'i');
   var typeRe = new RegExp('type:[ ' + WS + DQ + ']*[' + DQ + ']([^' + DQ + ']*)[' + DQ + ']', 'i');
-  var tracksRe = new RegExp('tracks:[ ' + WS + ']*([[^]*?][ ]*)[ ]*,', 'i');
+  // tracks dizisi duz nesnelerden olusur; ilk ']' + ',' + yeni satir dizinin sonudur.
+  // DIKKAT: literal [ ve ] karakterleri '[[]' / '[^]*?' biciminde KULLANILMAZ —
+  // '[[^]*?]' JS tarafindan '[ ve ^ karakterlerinden olusan sinif *? ]' olarak
+  // yanlis parse edilir (surum 1.0.2: kanitlanmis \\s\\S*? deseni kullanilir).
+  var tracksRe = new RegExp('tracks\\s*:\\s*(\\[[\\s\\S]*?\\])\\s*,\\s*\\n', 'i');
   var sm = streamRe.exec(raw);
   var tm = typeRe.exec(raw);
   if (sm) cfg.stream = sm[1];
@@ -427,14 +447,16 @@ function verifyTokenInfo(manifestUrl) {
 
 /** Manifest'i X-Sp kanit basligi ile ceker ve master playlist olarak cozumler. */
 function fetchManifest(manifestUrl, refererUrl, spg) {
+  // yeni scraper dogrulamasi: master icin Referer fastplay kok dizini, Origin ayni origin
+  var origin = refererUrl ? refererUrl.split('/').slice(0, 3).join('/') : 'https://fastplay.mom';
   var headers = {
-    'Referer': refererUrl,
-    'Origin': refererUrl ? refererUrl.split('/').slice(0, 3).join('/') : SITE,
+    'Referer': origin + '/',
+    'Origin': origin,
   };
   if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, spg.spT);
   return siteGet(manifestUrl, {
     accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
-    referer: refererUrl,
+    referer: origin + '/',
     extraHeaders: headers,
   }).then(function (r) {
     var out = { url: manifestUrl, status: r.status, variants: [], subtitles: [], audio: [], isMaster: false };
@@ -908,15 +930,25 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
       var topVariant = manifest.variants && manifest.variants.length ? manifest.variants[0] : null;
       var quality = topVariant && topVariant.height ? topVariant.height + 'p' : (manifest.isMaster ? 'auto' : 'HLS');
 
-      // X-Sp kanitini oynatici icin tazele
+      // X-Sp kanitini oynatici icin tazele (n=spT formulu, surum 1.0.2)
+      // master + segmentler (.png maskeli MPEG-TS) icin Referer fastplay kok dizini
       var playHeaders = { 'User-Agent': USER_AGENT };
       if (res.videoPage) {
-        playHeaders['Referer'] = res.videoPage;
-        playHeaders['Origin'] = res.videoPage.split('/').slice(0, 3).join('/');
+        var vpOrigin = res.videoPage.split('/').slice(0, 3).join('/');
+        playHeaders['Referer'] = vpOrigin + '/';
+        playHeaders['Origin'] = vpOrigin;
       }
       if (res.spg && res.spg.sp) {
         playHeaders['X-Sp'] = makeXSp(res.spg.sp, res.spg.spT);
       }
+
+      // AKIS URL'SI: master DEGIL, en iyi VARYANT playlist'i (surum 1.0.2).
+      // FASTPLAY X-SP KURALI (canli dogrulandi): X-Sp'nin r bileseni hicbir
+      // URL'de tekrar kullanilamaz — oynatici sabit header ile master'i actiktan
+      // sonra ayni X-Sp ile varyanta gecemez (404). Oysa varyant'a taze X-Sp ile
+      // girip ayni X-Sp ile segment cekmek calisir (segment sunuculari toleransli;
+      // 3 segment 200). Varyant playlist'i varsayilan (Turkce) ses grubunu tasir.
+      var streamUrl = topVariant ? absoluteUrl(manifest.url, topVariant.url) : manifest.url;
 
       // verify token durumu raporlanir (saat farki olabilir: HTTP 200 donen
       // token pratikte gecerlidir; 404/410'da tabTask zinciri tazeler)
@@ -928,25 +960,24 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
             : hrs + ' saat gecerli'));
       }
 
-      // altyazilar: manifest HLS izleri + FSP tracks (vtt)
+      // altyazilar: yalnizca FSP tracks (dogrudan .vtt). Master'daki HLS sub
+      // izleri (sub~tur) sabit header'la oynaticida 404 alacagi icin verilmez;
+      // VTT dosyalari (srv.*.cfd) header'siz bile aciliyor (canli dogrulandi).
       var subs = [];
       var seenSub = {};
-      for (var s = 0; s < (manifest.subtitles || []).length; s++) {
-        var st = manifest.subtitles[s];
-        if (!st.url || seenSub[st.url]) continue;
-        seenSub[st.url] = true;
-        subs.push({ url: st.url, lang: st.lang || 'tr', label: st.label || 'Altyazi' });
-      }
       if (res.fsp && res.fsp.tracks) {
         for (var f = 0; f < res.fsp.tracks.length; f++) {
           var tr = res.fsp.tracks[f];
           if (!tr || tr.kind !== 'captions' || !tr.file || seenSub[tr.file]) continue;
           seenSub[tr.file] = true;
-          subs.push({ url: tr.file, lang: tr.language || (tr.label && tr.label.toLowerCase().indexOf('türk') !== -1 ? 'tr' : 'en'), label: tr.label || 'Altyazi' });
+          var trLabel = tr.label || 'Altyazi';
+          if (tr.forced) trLabel += ' (Zorunlu)';
+          var trLang = tr.language || tr.lang || (trLabel.toLowerCase().indexOf('türk') !== -1 ? 'tr' : 'en');
+          subs.push({ url: tr.file, lang: trLang, label: trLabel });
         }
       }
 
-      streams.push(makeStream(suffix + ' | HLS | ' + quality, manifest.url, quality, playHeaders, subs, mediaTitle));
+      streams.push(makeStream(suffix + ' | HLS | ' + quality, streamUrl, quality, playHeaders, subs, mediaTitle));
     }
     return streams;
   });
