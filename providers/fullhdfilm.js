@@ -21,38 +21,41 @@
 //      part_key alanina yazilir; bos gonderilirse sunucu
 //      {"success":false,"data":{"message":"Video not found"}} doner
 //      (kullanicida 404 olarak gorundu). Ayri dil sekmeleri ayri akislardir.
-//   3. Embed HTML'i (surum 1.0.4, YENI AKIS): SetPlay artik kendi sayfasinda
-//      oynaticiyi barindirir. Sayfada window.STP = { stream: 'manifest.php?t=...',
-//      title, tracks: [...] } bulunur; stream GORELI yoldur ve setplay origin'i
-//      uzerinden https://setplay.sbs/manifest.php?t=... biciminde cozulur.
+//   3. Embed HTML'i (surum 1.0.5 dogrulamasi): SetPlay oynaticisi kendi
+//      sayfasinda (/player/?t=...) yasior. window.STP = { stream:
+//      'manifest.php?t=...', title, tracks: [...] } GORELI yoldur ve
+//      OYNATICI SAYFASININ DIZININE gore istenir:
+//        https://setplay.sbs/player/manifest.php?t=...
+//      (Surum 1.0.3'un 404 hatasi buydu: goreli yolu origin kokune
+//      https://setplay.sbs/manifest.php?t=... olarak cozuyorduk; nginx
+//      kokte manifest.php sunmuyor, /player/ dizininde sunuyor.)
 //      window.SPG_A = { acik, hedef, sp, spT } aynen durur; SPG kutuphanesi
-//      ayni origin XHR/fetch isteklerine X-Sp ekler (n = spT + gecen saniye).
-//      Eski yedek zincir (SPG.cerceve XOR -> fastplay.mom + window.FSP)
-//      destegi korunur: FSP bulunamazsa cerceve/iframe cozumu denenir.
+//      ayni origin XHR/fetch isteklerine X-Sp ekler (n = spT + gecen saniye,
+//      her istekte YENI r). Eski yedek zincir (SPG.cerceve XOR ->
+//      fastplay.mom + window.FSP) destegi korunur.
 //   4. (yedek zincir) fastplay oynatici sayfasi: window.FSP = { stream: ... }
 //   5. Manifest = M3U8 (HLS master). SU BASLIKLARI ZORUNLUDUR:
-//        Referer / Origin : fastplay kok dizini (https://fastplay.mom/)
-//        X-Sp : <spT>.<rnd36>.<fnv1a(sp + '|' + spT + '|' + r)>
+//        Referer / Origin : embed origin'i (https://setplay.sbs/)
+//        X-Sp : <spT>.<rnd36>.<fnv1a(sp + '|' + n + '|' + r)>
 //          sp & spT degerleri sayfadaki window.SPG_A = { sp, spT } icerisindedir.
-//          master icin n TAM OLARAK spT olmalidir (surum 1.0.2 formulu);
-//          segment sunuculari toleranslidir. X-Sp olmadan manifest 404 doner!
-//      Segmentler MPEG-TS icerigi ama .png uzantili (CDN maskesi, srv.*.cfd)
-//      ve onlarda da X-Sp zorunlu — akis header'lari tum isteklere uygulanir.
-//   6a. SES YAPISI (surum 1.0.3, ffprobe ile dogrulandi): video~video.txt
-//      playlist'inin TS segmentlerinde YALNIZCA H.264 video vardir (ses yok!).
-//      Ses, master'daki AUDIO grubundaki ayri playlist'lerde akar
-//      (tur~audio.txt / eng~audio.txt -> srv.*.cfd/<dil>/seg_XXX.png, AAC).
-//      Bu yuzden oynaticiya MASTER URL verilir: oynatici master'i okuyup
-//      video + ses grubunu (Turkce DEFAULT=AUTOSELECT) kendisi kurar.
-//      Varyant-only akis SESSIZ VIDEO oynatir — asla kullanma!
-//   6b. X-SP / KORUMA MODLARI (canli izleme): sunucu koruma modu gun icinde
-//      degisebiliyor: (a) X-Sp zorunlu + r tek kullanimlik, (b) yalnizca
-//      verify token, X-Sp serbest, (c) tamamen acik. Mod (a)'da ayni X-Sp ile
-//      ikinci manifest istegi 404 doner; bu durumda statik header'li bir
-//      oynatici icin yapilabilecek bir sey yoktur (sitenin kendi oynatıcisi
-//      her istekte taze r uretir). Mod (b)/(c)'de master URL + taze X-Sp ile
-//      oynatma calisir. Segment sunuculari (srv.*.cfd) her modda toleranslidir;
-//      VTT altyazilari (srv.*.cfd) header'siz bile acilir.
+//          n = spT de kabul ediliyor (canli dogrulandi); X-Sp olmadan 404!
+//      Segmentler MPEG-TS icerigi ama .jpg/.png maskeli (CDN maskesi,
+//      s5.gaziemir.cfd / srv.*.cfd) ve MUTLAK URL'dir; segment sunuculari
+//      X-Sp'siz bile acik (canli dogrulandi, surum 1.0.5).
+//   6a. X-SP TEK KULLANIMLIK (surum 1.0.5, canli dogrulandi): ayni X-Sp
+//      basligiyla IKINCI playlist istegi 404 doner:
+//        master(X-Sp1) -> varyant(X-Sp1) = 404;  varyant(X-Sp2 taze) = 200;
+//        ayni varyanti X-Sp1 ile tekrar okumak = 404.
+//      Bu yuzden oynaticiya MASTER URL verilemez: oynatici master'i
+//      okuduktan sonra varyanti ayni X-Sp ile ister ve 404 yer (surum
+//      1.0.3'un oynatici 404'u bu yuzdendi). DOGRU AKIS: her varyant
+//      (medya playlist) URL'si scraper tarafindan TAZE X-Sp ile dogrulanir
+//      ve oynaticiya kendi taze X-Sp'siyle sunulur. Oynatici medya
+//      playlist'ini bir kez okur, segmentler (X-Sp'siz acik) sorunsuz akar.
+//   6b. SES YAPISI: SetPlay varyantlarinin TS segmentleri MUXED (H.264 +
+//      AAC, ffprobe dogrulandi) — varyant akisi seslidir. Master'da AUDIO
+//      grubu olan (fastplay) akislarda varyant sessiz olabilir; bu durumda
+//      master URL + taze X-Sp verilir (en iyi cabalar modu).
 //   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
 //      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
 //      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
@@ -489,7 +492,7 @@ function fetchManifest(manifestUrl, refererUrl, spg) {
     referer: origin + '/',
     extraHeaders: headers,
   }).then(function (r) {
-    var out = { url: manifestUrl, status: r.status, variants: [], subtitles: [], audio: [], isMaster: false };
+    var out = { url: manifestUrl, status: r.status, variants: [], subtitles: [], audio: [], isMaster: false, isMedia: false };
     out.verify = verifyTokenInfo(manifestUrl);
     if (r.status !== 200) {
       out.error = 'Manifest HTTP ' + r.status;
@@ -501,9 +504,38 @@ function fetchManifest(manifestUrl, refererUrl, spg) {
       out.preview = text.substring(0, 120);
       return out;
     }
+    out.isMedia = text.indexOf('#EXTINF') !== -1;
     var parsed = parseMasterPlaylist(manifestUrl, text);
     parsed.verify = out.verify;
+    parsed.isMedia = out.isMedia;
     return parsed;
+  });
+}
+
+/**
+ * Surum 1.0.5: Playlist'i TAZE X-Sp ile ceker ve turunu belirler.
+ * X-Sp tek kullanimlik oldugu icin her cagri kendi yeni r degerini uretir;
+ * oynaticiya verilecek medya playlist URL'si burada bir kez dogrulanir.
+ */
+function fetchPlaylistKind(url, refererOrigin, spg) {
+  var headers = {
+    'Referer': refererOrigin + '/',
+    'Origin': refererOrigin,
+  };
+  if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, spg.spT);
+  return siteGet(url, {
+    accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
+    referer: refererOrigin + '/',
+    extraHeaders: headers,
+  }).then(function (r) {
+    var text = String(r.body || '');
+    return {
+      url: url,
+      status: r.status,
+      text: text,
+      isMedia: text.indexOf('#EXTINF') !== -1,
+      isMaster: text.indexOf('#EXT-X-STREAM-INF') !== -1,
+    };
   });
 }
 
@@ -573,12 +605,20 @@ function resolveEmbed(embedUrl, referer, depth) {
     var spg = extractSpgConfig(html);
 
     if (fsp && fsp.stream) {
-      var manifestUrl = fsp.stream.indexOf('http') === 0 ? fsp.stream : null;
+      var manifestUrl = (fsp.stream.indexOf('http://') === 0 || fsp.stream.indexOf('https://') === 0) ? fsp.stream : null;
       if (!manifestUrl) {
-        // goreli yol: embed origin'ine gore coz
+        // Surum 1.0.5: goreli yol EMBED SAYFASININ DIZININE gore cozulur.
+        // SetPlay oynaticisi /player/?t=... adresinde; STP.stream =
+        // 'manifest.php?t=...' oynatici tarafindan sayfa dizinine gore
+        // istenir -> https://setplay.sbs/player/manifest.php?t=...
+        // (Origin kokune cozum 404 verir: nginx manifest.php'yi kokte
+        // sunmuyor, /player/ dizininde sunuyor — surum 1.0.3'in hatasi.)
         try {
-          var origin = embedUrl.split('/').slice(0, 3).join('/');
-          manifestUrl = origin + (fsp.stream.charAt(0) === '/' ? fsp.stream : '/' + fsp.stream);
+          if (fsp.stream.charAt(0) === '/') {
+            manifestUrl = embedUrl.split('/').slice(0, 3).join('/') + fsp.stream;
+          } else {
+            manifestUrl = embedUrl.substring(0, embedUrl.lastIndexOf('/') + 1) + fsp.stream;
+          }
         } catch (e) { manifestUrl = null; }
       }
       return fetchManifest(manifestUrl, embedUrl, spg).then(function (manifest) {
@@ -921,6 +961,137 @@ function tabTask(ajax, tab, pageUrl, logPrefix) {
   });
 }
 
+/**
+ * Surum 1.0.5: tek kaynak sekmesinin sonucunu oynaticiya verilecek akislara
+ * cevirir. X-Sp tek kullanimlik oldugu icin oynaticiya MASTER URL verilmez:
+ * master okunduktan sonra oynatici varyanti ayni X-Sp ile ister ve 404 yer.
+ * Bunun yerine her varyant (medya playlist) URL'si burada TAZE X-Sp ile bir
+ * kez dogrulanir ve oynaticiya KENDI TAZE X-Sp'siyle sunulur:
+ *   oynatici: medya playlist (X-Sp taze, tek okuma) -> segmentler (X-Sp'siz acik)
+ * SetPlay varyantlarinin TS segmentleri muxed'dir (H.264 + AAC, ffprobe
+ * dogrulandi), yani varyant akisi seslidir. Master'da AUDIO grubu olan
+ * (fastplay) akislarda varyant sessiz olabilecegi icin orada master URL +
+ * taze X-Sp verilir (en iyi cabalar modu).
+ */
+function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
+  var partLabel = (res.tab && res.tab.partKey) ? ' (' + res.tab.partKey + ')' : '';
+  var suffix = 'Kaynak ' + (idx + 1) + (res.tab && res.tab.player ? ': ' + res.tab.player + partLabel : '');
+
+  if (!res.manifest) {
+    console.log(logPrefix + ' ' + suffix + ' cozulemedi: ' + (res.error || 'bilinmeyen'));
+    return Promise.resolve([]);
+  }
+  var manifest = res.manifest;
+  if (manifest.error) {
+    console.log(logPrefix + ' ' + suffix + ' manifest hatasi: ' + manifest.error + ' (olu URL sunulmaz)');
+    return Promise.resolve([]);
+  }
+
+  var spg = res.spg;
+  var vpOrigin = res.videoPage
+    ? res.videoPage.split('/').slice(0, 3).join('/')
+    : String(manifest.url).split('/').slice(0, 3).join('/');
+
+  // altyazilar: yalnizca FSP tracks (dogrudan .vtt). Master'daki HLS sub
+  // izleri (sub~tur) sabit header'la oynaticida 404 alacagi icin verilmez;
+  // VTT dosyalari (srv.*.cfd) header'siz bile aciliyor (canli dogrulandi).
+  var subs = [];
+  var seenSub = {};
+  if (res.fsp && res.fsp.tracks) {
+    for (var f = 0; f < res.fsp.tracks.length; f++) {
+      var tr = res.fsp.tracks[f];
+      if (!tr || tr.kind !== 'captions' || !tr.file || seenSub[tr.file]) continue;
+      seenSub[tr.file] = true;
+      var trLabel = tr.label || 'Altyazi';
+      if (tr.forced) trLabel += ' (Zorunlu)';
+      var trLang = tr.language || tr.lang || (trLabel.toLowerCase().indexOf('türk') !== -1 ? 'tr' : 'en');
+      subs.push({ url: tr.file, lang: trLang, label: trLabel });
+    }
+  }
+
+  // verify token durumu raporlanir (saat farki olabilir: HTTP 200 donen
+  // token pratikte gecerlidir; 404/410'da tabTask zinciri tazeler)
+  if (manifest.verify) {
+    var hrs = Math.round(manifest.verify.secondsLeft / 360) / 10;
+    console.log(logPrefix + ' ' + suffix + ' verify token: ' +
+      (manifest.verify.expired
+        ? 'yerel saate gore dolmus (' + hrs + ' saat; HTTP 200 ise gecerli)'
+        : hrs + ' saat gecerli'));
+  }
+
+  /** Bir aday URL icin oynatici header seti (her akis KENDI taze X-Sp'sini alir). */
+  function playerHeaders() {
+    var ph = { 'User-Agent': USER_AGENT, 'Referer': vpOrigin + '/', 'Origin': vpOrigin };
+    if (spg && spg.sp) ph['X-Sp'] = makeXSp(spg.sp, spg.spT);
+    return ph;
+  }
+
+  // AUDIO gruplu master (fastplay tarzi): varyantlar sessiz olabilir ->
+  // master URL + taze X-Sp verilir (surum 1.0.3 davranisi, en iyi cabalar).
+  if (manifest.isMaster && manifest.audio && manifest.audio.length) {
+    console.log(logPrefix + ' ' + suffix + ' AUDIO gruplu master: master URL sunuluyor (en iyi cabalar)');
+    var q0 = manifest.variants && manifest.variants.length && manifest.variants[0].height
+      ? manifest.variants[0].height + 'p' : 'auto';
+    return Promise.resolve([makeStream(suffix + ' | HLS | ' + q0, manifest.url, q0, playerHeaders(), subs, mediaTitle)]);
+  }
+
+  // Zaten medya playlist (duz akis): dogrudan sun.
+  if (manifest.isMedia && (!manifest.variants || !manifest.variants.length)) {
+    return Promise.resolve([makeStream(suffix + ' | HLS', manifest.url, 'HLS', playerHeaders(), subs, mediaTitle)]);
+  }
+
+  // Varyantlari sirayla dogrula (throttle'lu), medya playlist olanlari topla.
+  var variants = manifest.variants || [];
+  var maxV = Math.min(variants.length, 2);
+  var verified = [];
+  var chain = Promise.resolve();
+  for (var v = 0; v < maxV; v++) {
+    (function (vr) {
+      chain = chain.then(function () {
+        var vUrl = absoluteUrl(manifest.url, vr.url);
+        return fetchPlaylistKind(vUrl, vpOrigin, spg).then(function (pv) {
+          if (pv.status === 200 && pv.isMedia) {
+            verified.push({ url: vUrl, height: vr.height });
+            console.log(logPrefix + ' ' + suffix + ' ' + (vr.height || '?') + 'p varyant dogrulandi (medya playlist)');
+            return null;
+          }
+          if (pv.status === 200 && pv.isMaster) {
+            // ic ice master: en iyi alt varyanti bir seviye dene
+            var inner = parseMasterPlaylist(vUrl, pv.text);
+            if (inner.variants && inner.variants.length) {
+              var innerUrl = absoluteUrl(vUrl, inner.variants[0].url);
+              return fetchPlaylistKind(innerUrl, vpOrigin, spg).then(function (pv2) {
+                if (pv2.status === 200 && pv2.isMedia) {
+                  verified.push({ url: innerUrl, height: inner.variants[0].height || vr.height });
+                  console.log(logPrefix + ' ' + suffix + ' ' + (vr.height || '?') + 'p ic varyant dogrulandi');
+                } else {
+                  console.log(logPrefix + ' ' + suffix + ' ic varyant dogrulanamadi (HTTP ' + pv2.status + ')');
+                }
+              });
+            }
+            return null;
+          }
+          console.log(logPrefix + ' ' + suffix + ' ' + (vr.height || '?') + 'p varyant dogrulanamadi (HTTP ' + pv.status + ')');
+          return null;
+        });
+      });
+    })(variants[v]);
+  }
+
+  return chain.then(function () {
+    var streams = [];
+    for (var s = 0; s < verified.length; s++) {
+      var cand = verified[s];
+      var q = cand.height ? cand.height + 'p' : 'HLS';
+      streams.push(makeStream(suffix + ' | HLS | ' + q, cand.url, q, playerHeaders(), subs, mediaTitle));
+    }
+    if (!streams.length) {
+      console.log(logPrefix + ' ' + suffix + ' dogrulanmis varyant yok (akis verilmedi)');
+    }
+    return streams;
+  });
+}
+
 /** Sayfada bulunan kaynaklari akislara cevirir. */
 function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
   var ajax = extractVideoAjax(html);
@@ -942,79 +1113,19 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
 
   return Promise.all(tasks).then(function (results) {
     var streams = [];
+    var chain = Promise.resolve();
     for (var r = 0; r < results.length; r++) {
-      var res = results[r];
-      var partLabel = (res.tab && res.tab.partKey) ? ' (' + res.tab.partKey + ')' : '';
-      var suffix = 'Kaynak ' + (r + 1) + (res.tab && res.tab.player ? ': ' + res.tab.player + partLabel : '');
-      if (!res.manifest) {
-        console.log(logPrefix + ' ' + suffix + ' cozulemedi: ' + (res.error || 'bilinmeyen'));
-        continue;
-      }
-      var manifest = res.manifest;
-      if (manifest.error || !manifest.isMaster) {
-        // tek kalite duz playlist olabilir: yine de url sunulur
-        if (!manifest.url) {
-          console.log(logPrefix + ' ' + suffix + ' manifest hatasi: ' + (manifest.error || 'bilinmeyen'));
-          continue;
-        }
-      }
-
-      var topVariant = manifest.variants && manifest.variants.length ? manifest.variants[0] : null;
-      var quality = topVariant && topVariant.height ? topVariant.height + 'p' : (manifest.isMaster ? 'auto' : 'HLS');
-
-      // X-Sp kanitini oynatici icin tazele (n=spT formulu, surum 1.0.2)
-      // master + segmentler (.png maskeli MPEG-TS) icin Referer fastplay kok dizini
-      var playHeaders = { 'User-Agent': USER_AGENT };
-      if (res.videoPage) {
-        var vpOrigin = res.videoPage.split('/').slice(0, 3).join('/');
-        playHeaders['Referer'] = vpOrigin + '/';
-        playHeaders['Origin'] = vpOrigin;
-      }
-      if (res.spg && res.spg.sp) {
-        playHeaders['X-Sp'] = makeXSp(res.spg.sp, res.spg.spT);
-      }
-
-      // AKIS URL'SI: MASTER playlist (surum 1.0.3).
-      // SES YAPISI (ffprobe ile dogrulandi): video~video.txt TS segmentlerinde
-      // yalnizca H.264 video var — SES YOK. Ses, yalnizca master'daki AUDIO
-      // grubunda tanimli (tur~audio.txt / eng~audio.txt, AAC, Turkce DEFAULT).
-      // Varyant verilirse oynatici SESSIZ video oynatir; master verilirse
-      // oynatici video + ses grubunu + altyazi izlerini kendisi kurar.
-      // (Surum 1.0.2'nin "X-Sp r tek kullanimlik" varyant tercihi, sunucu
-      // koruma modu gun icinde degistigi ve varyant'in sessiz oldugu
-      // anlasildigi icin terk edildi — bkz. dosya basindaki 6a/6b notlari.)
-      var streamUrl = manifest.url;
-
-      // verify token durumu raporlanir (saat farki olabilir: HTTP 200 donen
-      // token pratikte gecerlidir; 404/410'da tabTask zinciri tazeler)
-      if (manifest.verify) {
-        var hrs = Math.round(manifest.verify.secondsLeft / 360) / 10;
-        console.log(logPrefix + ' ' + suffix + ' verify token: ' +
-          (manifest.verify.expired
-            ? 'yerel saate gore dolmus (' + hrs + ' saat; HTTP 200 ise gecerli)'
-            : hrs + ' saat gecerli'));
-      }
-
-      // altyazilar: yalnizca FSP tracks (dogrudan .vtt). Master'daki HLS sub
-      // izleri (sub~tur) sabit header'la oynaticida 404 alacagi icin verilmez;
-      // VTT dosyalari (srv.*.cfd) header'siz bile aciliyor (canli dogrulandi).
-      var subs = [];
-      var seenSub = {};
-      if (res.fsp && res.fsp.tracks) {
-        for (var f = 0; f < res.fsp.tracks.length; f++) {
-          var tr = res.fsp.tracks[f];
-          if (!tr || tr.kind !== 'captions' || !tr.file || seenSub[tr.file]) continue;
-          seenSub[tr.file] = true;
-          var trLabel = tr.label || 'Altyazi';
-          if (tr.forced) trLabel += ' (Zorunlu)';
-          var trLang = tr.language || tr.lang || (trLabel.toLowerCase().indexOf('türk') !== -1 ? 'tr' : 'en');
-          subs.push({ url: tr.file, lang: trLang, label: trLabel });
-        }
-      }
-
-      streams.push(makeStream(suffix + ' | HLS | ' + quality, streamUrl, quality, playHeaders, subs, mediaTitle));
+      (function (res, idx) {
+        chain = chain.then(function () {
+          return tabResultToStreams(res, idx, mediaTitle, logPrefix).then(function (list) {
+            for (var s = 0; s < list.length; s++) streams.push(list[s]);
+          });
+        });
+      })(results[r], r);
     }
-    return streams;
+    return chain.then(function () {
+      return streams;
+    });
   });
 }
 
@@ -1055,7 +1166,8 @@ function findEpisodeCard(names, season, episode) {
  * getStreams ana girisi.
  * 1) TMDB/IMDB -> FullHDFilm eslesmesi (arama; yil kapili en iyi aday)
  * 2) film: /<slug>/ sayfasindaki kaynak sekmeleri
- * 3) admin-ajax -> embed -> SPG XOR -> fastplay FSP -> HLS master + X-Sp kaniti
+ * 3) admin-ajax -> embed -> STP/FSP stream -> master (dizin bazli cozum) ->
+ *    varyant dogrulamasi (taze X-Sp) -> medya playlist akislari (surum 1.0.5)
  */
 function getStreams(id, mediaType, season, episode) {
   var rid = Math.floor(Math.random() * 900000 + 100000);
