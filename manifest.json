@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.9.2",
+  "version": "1.9.4",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit) ve PowerSinema (m3u listesi) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -119,7 +119,8 @@
       ],
       "logo": "",
       "contentLanguage": [
-        "tr"
+        "tr",
+        "en"
       ],
       "limited": false,
       "disabledPlatforms": [],
@@ -153,8 +154,8 @@
     {
       "id": "fullhdfilm",
       "name": "FullHDFilm",
-      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. SetPlay sarmalayicisini cozer (SPG XOR -> fastplay HLS). X-Sp kanit basligi yeni formulle (n=spT) uretilir ve akis URL'si en iyi VARYANT playlist'i olarak verilir (fastplay X-Sp r degeri tek kullanimlik: master uzerinden varyanta gecis oynaticida 404 verir). Verify tokeni (~11 saat omurlu) bayatlamissa (404/410) zinciri otomatik tazeleyip yeniden dener. Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
-      "version": "1.0.2",
+      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. SetPlay sarmalayicisini cozer (SPG XOR -> SetPlayer/STP HLS). Kaynak istegi part_key alanini (turkcedublaj / turkcealtyazi) gonderir; bos part_key sunucuda 'Video not found' dondurdugu icin dil sekmeleri ayri akis olarak cozulur. SetPlay oynatici sayfasindaki window.STP.stream (manifest.php, goreli yol) setplay origin'i uzerinden master playlist olarak verilir; taze X-Sp kanit basligi (n=spT formulu) eklenir, token bayatlamissa (404/410) zinciri otomatik tazeleyip yeniden dener. Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
+      "version": "1.0.4",
       "author": "FullHDFilm Scraper",
       "supportedTypes": [
         "movie",
