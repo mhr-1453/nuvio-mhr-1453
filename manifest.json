@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.9.8",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit), PowerSinema (m3u listesi) ve JetFilmIzle (jetfilmizle2.biz) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.9.9",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi) ve JetFilmIzle (jetfilmizle2.biz) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -137,30 +137,6 @@
         "anime"
       ],
       "filename": "providers/powersinema.js",
-      "enabled": true,
-      "formats": [
-        "m3u8"
-      ],
-      "logo": "",
-      "contentLanguage": [
-        "tr",
-        "en"
-      ],
-      "limited": false,
-      "disabledPlatforms": [],
-      "supportsExternalPlayer": true
-    },
-    {
-      "id": "fullhdfilm",
-      "name": "FullHDFilm",
-      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. Surum 1.0.7 yeni fastplay.mom mimarisine gecildi: admin-ajax get_video_url istegi dogrudan player_name=FastPlay embed'ini verir (SetPlay tabanindaki SPG.cerceve XOR zinciri yedek olarak korunur; eski setplay manifest.php zinciri sitede kaldirildi). Fastplay sayfasindaki SPG_A(sp,spT) anahtariyla X-Sp kanit basligi uretilir: n = spT + gecen saniye + 20 sn ileri tarih payi (sunucu istek aninda tazelik penceresinde kontrol eder) ve X-Sp degeri tek kullanimliktir; her istekte yeni r uretilir. Her kalite varyanti (medya playlist) scraper tarafindan taze X-Sp ile bir kez dogrulanir ve oynaticiya kendi X-Sp'siyle sunulur; segmentler X-Sp'siz aciktir. Site ses kanallarini ayri rendition'larda verdiginden AUDIO gruplu akislarda oynaticiya dogrulanmis video varyanti sunulur ((video) etiketli). Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
-      "version": "1.0.7",
-      "author": "FullHDFilm Scraper",
-      "supportedTypes": [
-        "movie",
-        "tv"
-      ],
-      "filename": "providers/fullhdfilm.js",
       "enabled": true,
       "formats": [
         "m3u8"

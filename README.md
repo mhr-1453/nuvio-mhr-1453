@@ -23,7 +23,6 @@ Nuvio uygulaması için Türkçe içerik eklentileri.
 | **FilmIzyon** | filmizyon.net | Film, dizi, anime | m3u8 |
 | **ÇizgiMax** | cizgimax.online | Çizgi film, anime, dizi | m3u8, MP4 |
 | **HDFilmDelisi** | hdfilmdelisi1.com | Film, dizi, anime | m3u8 |
-| **FullHDFilm** | fullhdfilmizle.fit | Film, dizi | m3u8 |
 | **JetFilmIzle** | jetfilmizle2.biz | Film, dizi, anime | m3u8 |
 | **PowerSinema** | m3u listesi | Film, dizi | m3u8 |
 
