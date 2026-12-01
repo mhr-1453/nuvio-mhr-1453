@@ -10,68 +10,57 @@
 //   Seri-film: /seri-film/<slug>/          (film serisi; bolumler ayri post)
 //   Arama    : /?s=<terim>                 (movie-box kartlari doner)
 //
-// VIDEO ZINCIRI (JS ile yuklenir, statik HTML'de YOKTUR)
+// VIDEO ZINCIRI (JS ile yuklenir, statik HTML'de YOKTUR) — 2026-12 mimarisi
 //   1. Sayfada window.videoAjax = { ajaxurl: '.../wp-admin/admin-ajax.php', nonce: '...' }
 //      Kaynak sekmeleri: onclick="Change_Source('<postPart>','<playerAdi>','<partKey>')"
+//      post_id, kaynak blogundaki data-part="<postPart>" degeridir.
 //   2. POST admin-ajax.php  action=get_video_url -> { data: { url: '<embed>' } }
-//      (orn. setplay.sbs/player/?t=...)
-//      SURUM 1.0.4 DUZELTMESI: kaynak sekmeleri artik uc argumanli —
-//        Change_Source('<postPart>','<player>','<partKey>')
-//      partKey ('turkcedublaj' / 'turkcealtyazi') admin-ajax isteginde
-//      part_key alanina yazilir; bos gonderilirse sunucu
-//      {"success":false,"data":{"message":"Video not found"}} doner
-//      (kullanicida 404 olarak gorundu). Ayri dil sekmeleri ayri akislardir.
-//   3. Embed HTML'i (surum 1.0.5 dogrulamasi): SetPlay oynaticisi kendi
-//      sayfasinda (/player/?t=...) yasior. window.STP = { stream:
-//      'manifest.php?t=...', title, tracks: [...] } GORELI yoldur ve
-//      OYNATICI SAYFASININ DIZININE gore istenir:
-//        https://setplay.sbs/player/manifest.php?t=...
-//      (Surum 1.0.3'un 404 hatasi buydu: goreli yolu origin kokune
-//      https://setplay.sbs/manifest.php?t=... olarak cozuyorduk; nginx
-//      kokte manifest.php sunmuyor, /player/ dizininde sunuyor.)
-//      window.SPG_A = { acik, hedef, sp, spT } aynen durur; SPG kutuphanesi
-//      ayni origin XHR/fetch isteklerine X-Sp ekler (n = spT + gecen saniye,
-//      her istekte YENI r). Eski yedek zincir (SPG.cerceve XOR ->
-//      fastplay.mom + window.FSP) destegi korunur.
-//   4. (yedek zincir) fastplay oynatici sayfasi: window.FSP = { stream: ... }
-//   5. Manifest = M3U8 (HLS master). SU BASLIKLARI ZORUNLUDUR:
-//        Referer / Origin : embed origin'i (https://setplay.sbs/)
-//        X-Sp : <spT>.<rnd36>.<fnv1a(sp + '|' + n + '|' + r)>
-//          sp & spT degerleri sayfadaki window.SPG_A = { sp, spT } icerisindedir.
-//          n = spT de kabul ediliyor (canli dogrulandi); X-Sp olmadan 404!
-//      Segmentler MPEG-TS icerigi ama .jpg/.png maskeli (CDN maskesi,
-//      s5.gaziemir.cfd / srv.*.cfd) ve MUTLAK URL'dir; segment sunuculari
-//      X-Sp'siz bile acik (canli dogrulandi, surum 1.0.5).
-//   6a. X-SP TEK KULLANIMLIK (canli dogrulandi): ayni X-Sp basligiyla IKINCI
-//      playlist istegi KALICI olarak 404 doner (dakikalar sonra da denendi):
-//        master(X-Sp1) -> varyant(X-Sp1) = 404;  varyant(X-Sp2 taze) = 200;
-//        ayni varyanti X-Sp1 ile tekrar okumak = 404; X-Sp'siz okuma = 404
-//        (isitilmis token bile kanit ister).
-//      Bu yuzden oynaticiya MASTER URL verilemez: oynatici master'i
-//      okuduktan sonra varyanti ayni X-Sp ile ister ve 404 yer (surum
-//      1.0.3'un oynatici 404'u bu yuzdendi). DOGRU AKIS: her varyant
-//      (medya playlist) URL'si scraper tarafindan TAZE X-Sp ile bir
-//      kez dogrulanir ve oynaticiya kendi X-Sp'siyle sunulur. Oynatici
-//      medya playlist'ini bir kez okur, segmentler (X-Sp'siz acik)
-//      sorunsuz akar. Kanit yakan oynatici durumlarina karsi her varyant
-//      ayrica "(yedek)" girdiyle kendi taze X-Sp'siyle sunulur (1.0.6).
-//   6b. SES YAPISI: SetPlay varyantlarinin TS segmentleri MUXED (H.264 +
-//      AAC, ffprobe dogrulandı) — varyant akisi seslidir. Master'da AUDIO
-//      grubu olan (fastplay) akislarda varyant sessiz olabilir; bu durumda
-//      master URL + taze X-Sp verilir (en iyi cabalar modu).
-//   6c. N TAZEZLIK PENCERESI (1.0.6, aralikli 404'un kok nedeni — canli
-//      olcum 2026-12): sunucu n degerini ISTEK ANINDA kontrol eder:
-//        n = simdi - 15 -> 200;  n = simdi - 20 -> 404;
-//        n = simdi + 20 -> 200;  n = simdi + 25 -> 404.
-//      Yani gecerli aralik yaklasik [simdi - 15, simdi + 20]. Tarayicida
-//      SPG kutuphanesi her istekte n'i yeniden hesapladigi icin tarayici
-//      hep gecerlidir; oynatici ise SABIT baslik gonderir. 1.0.2-1.0.5'te
-//      n=spT baglanip kaliyordu: scrape ile oynatma arasindaki gecikme
-//      pencereyi astiginda oynatici 404 aliyordu. 1.0.6'da oynatici
-//      icin n, sunum anindan XSP_PLAYER_MARGIN (15 sn) ileri tarihlenir
-//      -> sabit X-Sp getStreams sonrasi ~35 sn gecerli. Daha gec
+//      Surum 1.0.7: player_name=FastPlay DOGRUDAN fastplay.mom/video/{id} verir
+//      (canli dogrulandi; setplay ara adimi atlanir, part_key'siz calisir).
+//      player_name=SetPlay setplay.sbs/player/?t=... verir; embed sayfasindaki
+//      SPG.cerceve("b2", <b64A>, <b64B>) XOR cozumu -> fastplay.mom/video/{id}.
+//      ESKI window.STP / manifest.php zinciri KALDIRILDI: setplay sayfasindaki
+//      SPG_A artik { acik:true, hedef:'engel.html', sp:'', spT:0 } — kullanilamaz
+//      (1.0.7 canli dogrulamasi). FSP/STP blogu destegi yine de korunur.
+//   3. fastplay.mom/video/{id} sayfasi: window.SPG_A = { sp, spT } (imza anahtari)
+//      ve window.FSP = { type:'hls', id, stream:'/manifests/{id}/master.txt?verify=...',
+//      tracks:[{file,label,lang,forced,kind:'captions'}] } (dogrudan VTT altyazilar).
+//      Sayfa HERHANGI bir referer ile aciliyor (origin kilidi yok, 1.0.7 testi).
+//   4. Master: fastplay.mom/manifests/{id}/master.txt?verify=... (HLS master)
+//      YAPI (6 film orneklemi, 1.0.7): 1 video varyanti (video~video.txt) +
+//      2 ses kanali (tur default + eng) + 3-4 altyazi HLS izi. Video varyantinin
+//      TS segmentleri MUXED DEGIL (ffprobe: yalnizca h264); ses ayri
+//      rendition'lardadir (tur~audio.txt / eng~audio.txt, aac).
+//   5. X-SP KANIT BASLIGI (master + varyant + ses + altyazi playlist'lerinde
+//      ZORUNLU; segmentler aciktir — X-Sp'siz bile 200):
+//        X-Sp = <n>.<rastgele36>.<fnv1a(sp + '|' + n + '|' + r)>
+//      1.0.7 canli olcumleri:
+//        - n ISTEK ANINDA tazelik penceresinde olmalidir: n = spT + gecen saniye
+//          ve +0..+20 ileri kabul edilir; +30 ve sonrasi 404. (1.0.6'daki 'n tam
+//          spT olmali' bulgusu CLI'in tutarsiz buildXSp formulunun yanlisligiydi:
+//          ilk segment hep spT yazilip hash baska n ile hesaplaniyordu; tutarli
+//          formulde pencere dogrulandi.)
+//        - X-Sp DEGERI TEK KULLANIMLIKTIR: ayni <n>.<r>.<hash> dizesiyle ikinci
+//          playlist istegi KALICI 404 (master okunandan sonra varyant ayni
+//          header ile -> 404). Her istekte YENI r ile okuma 200 alir.
+//        - X-Sp'siz istek (yalnizca verify tokenli URL) 404; CDN cache yok
+//          (cf-cache-status: DYNAMIC) — isinlama hilesi calismiyor.
+//   6a. OYNATICI STRATEJISI (1.0.7): oynatici SABIT header gonderir ve X-Sp tek
+//      kullanimli oldugu icin en fazla BIR playlist okuyabilir. AUDIO gruplu
+//      master'larda oynaticiya MASTER URL VERILEMEZ (oynatici master'i okuduktan
+//      sonra varyanti ayni X-Sp ile ister ve 404 yer — 1.0.3'un oynatici 404'u).
+//      DOGRU AKIS: her varyant (medya playlist) scraper tarafindan TAZE X-Sp ile
+//      bir kez dogrulanir ve oynaticiya KENDI taze X-Sp'siyle sunulur; segmentler
+//      (X-Sp'siz acik) sorunsuz akar. Kanit yakan oynatici durumlarina karsi her
+//      varyant ayrica "(yedek)" girdiyle kendi taze X-Sp'siyle sunulur.
+//      DIPNOT: site ses kanallarini ayri rendition'larda verdigi icin AUDIO
+//      gruplu akislarda oynaticiya dogrulanmis video varyanti sunulur (akis adi
+//      '(video)' ile isaretlenir); muxed varyantli (AUDIO grupsuz) akislarda ses
+//      varyantin icinden gelir.
+//   6b. OYNATICI ICIN N: xspN(spg, XSP_PLAYER_MARGIN=20) — sunum anindan 20 sn
+//      ileri tarihlenir; sabit X-Sp getStreams sonrasi ~35 sn gecerli. Daha gec
 //      oynatmalarda akis listesi yeniden yuklenmelidir.
-//   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
+//   6c. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
 //      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
 //      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
 //      algilanirsa ajax -> embed -> fastplay zinciri bir kez daha tazelenip
@@ -227,19 +216,20 @@ function fnv1a(str) {
 }
 
 /**
- * X-Sp kanit basligi (surum 1.0.6):
+ * X-Sp kanit basligi (surum 1.0.7):
  *   X-Sp = <n>.<rastgele36>.<fnv1a(sp + '|' + n + '|' + r)>
  * n = spT + (embed sayfasi indirilinceye kadar gecen saniye) + ileri tarih payi.
  * Sunucu n'i ISTEK ANINDA tazelik penceresine sokar (2026-12 canli olcum:
- * gecmis ~15 sn, gelecek ~20 sn; pencere disinda 404). SPG kutuphanesi
- * tarayicida her istekte n'i yeniden hesapladigi icin tarayici hep gecerlidir;
- * oynatici ise sabit baslik gonderir. Bu yuzden oynatici icin n, akisin
- * oynaticiya sunuldugu andan XSP_PLAYER_MARGIN sn ileri tarihlenir: boylece
- * sabit X-Sp, getStreams sonrasi ~35 sn boyunca gecerli kalir.
+ * n = spT + gecen saniye ve +0..+20 ileri kabul; +30 ve sonrasi 404).
+ * Ayrica X-Sp dizesi TEK KULLANIMLIKTIR: ayni <n>.<r>.<hash> dizesiyle ikinci
+ * playlist istegi 404 doner; her istekte YENI r uretilir (asagida makeXSp).
+ * Oynatici sabit baslik gonderdigi icin en fazla bir playlist okuyabilir;
+ * n, akisin oynaticiya sunuldugu andan XSP_PLAYER_MARGIN (20 sn) ileri
+ * tarihlenir: sabit X-Sp getStreams sonrasi ~35 sn gecerli kalir.
  * (1.0.2-1.0.5'te n=spT baglanip kalirdi; scrape ile oynatma arasindaki
  * gecikmede n bayatlar ve oynatici 404 alirdi — aralikli 404'un kok nedeni.)
  */
-var XSP_PLAYER_MARGIN = 15;
+var XSP_PLAYER_MARGIN = 20;
 
 function makeXSp(sp, nStr) {
   var r = Math.floor(Math.random() * 2176782336).toString(36);
@@ -380,6 +370,12 @@ function extractVideoAjax(html) {
     ajaxurl: a ? decodeEntities(a[1]) : null,
     nonce: n ? n[1] : null,
   };
+}
+
+/** Sayfadan kaynak blogundaki data-part (post_id) degerini okur. */
+function extractDataPart(html) {
+  var m = (new RegExp('data-part[=][' + DQ + ']([0-9]+)[' + DQ + ']', 'i')).exec(html);
+  return m ? m[1] : null;
 }
 
 /** Sayfadan kaynak sekmelerini cozer: onclick="Change_Source('<postPart>','<player>','<partKey>')".
@@ -643,7 +639,7 @@ function resolveEmbed(embedUrl, referer, depth) {
         // 'manifest.php?t=...' oynatici tarafindan sayfa dizinine gore
         // istenir -> https://setplay.sbs/player/manifest.php?t=...
         // (Origin kokune cozum 404 verir: nginx manifest.php'yi kokte
-        // sunmuyor, /player/ dizininde sunuyor — surum 1.0.3'in hatasi.)
+        // sunmuyor, /player/ dizininde sunuyor — surum 1.0.3'un hatasi.)
         try {
           if (fsp.stream.charAt(0) === '/') {
             manifestUrl = embedUrl.split('/').slice(0, 3).join('/') + fsp.stream;
@@ -800,7 +796,7 @@ function commonPrefixLen(a, b) {
  */
 /** Kart URL'sindeki slug'i normalize eder: /moana-izle-1/ -> 'moana'; /mad-max-fury-road/ -> 'madmaxfuryroad'. */
 function slugOfCard(url) {
-  var s = String(url || '').replace(/^https?:\/\/[^/]+/, '');
+  var s = String(url || '').replace(/^https?:\\/\\/[^/]+/, '');
   var tokens = s.split(/[^a-z0-9]+/);
   var kept = [];
   var stopWords = ['izle', 'full', 'hd', 'tek', 'parca', 'izle1', 'film', 'online', 'hdizle'];
@@ -993,16 +989,17 @@ function tabTask(ajax, tab, pageUrl, logPrefix) {
 }
 
 /**
- * Surum 1.0.5: tek kaynak sekmesinin sonucunu oynaticiya verilecek akislara
+ * Surum 1.0.7: tek kaynak sekmesinin sonucunu oynaticiya verilecek akislara
  * cevirir. X-Sp tek kullanimlik oldugu icin oynaticiya MASTER URL verilmez:
- * master okunduktan sonra oynatici varyanti ayni X-Sp ile ister ve 404 yer.
+ * master okunduktan sonra oynatici varyanti ayni X-Sp ile ister ve 404 yer
+ * (1.0.7 canli dogrulamasi: master(X-Sp1) -> varyant(X-Sp1) = 404).
  * Bunun yerine her varyant (medya playlist) URL'si burada TAZE X-Sp ile bir
  * kez dogrulanir ve oynaticiya KENDI TAZE X-Sp'siyle sunulur:
  *   oynatici: medya playlist (X-Sp taze, tek okuma) -> segmentler (X-Sp'siz acik)
- * SetPlay varyantlarinin TS segmentleri muxed'dir (H.264 + AAC, ffprobe
- * dogrulandi), yani varyant akisi seslidir. Master'da AUDIO grubu olan
- * (fastplay) akislarda varyant sessiz olabilecegi icin orada master URL +
- * taze X-Sp verilir (en iyi cabalar modu).
+ * AUDIO grubu olan (fastplay) master'larda varyantlar muxed DEGILDIR (ses ayri
+ * rendition'dadir); eski 1.0.6 davranisi olan 'master URL en iyi cabalar'
+ * yolu kaldirildi (oynaticida 404 veriyordu). Boyle akislarda dogrulanmis
+ * video varyanti sunulur ve akis adi '(video)' ile isaretlenir.
  */
 function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
   var partLabel = (res.tab && res.tab.partKey) ? ' (' + res.tab.partKey + ')' : '';
@@ -1050,12 +1047,22 @@ function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
         : hrs + ' saat gecerli'));
   }
 
+  // AUDIO gruplu master (fastplay mimarisi): ses ayri rendition'lardadir;
+  // varyant muxed degildir. Oynaticiya master URL verilemez (tek kullanimlik
+  // X-Sp: master sonrasi varyant okumasi 404) — dogrulanmis video varyanti
+  // sunulur ve akis adi '(video)' ile isaretlenir.
+  var hasAudioGroup = !!(manifest.isMaster && manifest.audio && manifest.audio.length);
+  if (hasAudioGroup) {
+    console.log(logPrefix + ' ' + suffix + ' AUDIO gruplu master (' + manifest.audio.length +
+      ' ses kanali): varyantlar dogrulanip video olarak sunulacak (ses ayri rendition)');
+  }
+
   /**
    * Bir aday URL icin oynatici header seti (her akis KENDI X-Sp'sini alir).
-   * Surum 1.0.6: n, simdi + XSP_PLAYER_MARGIN sn ileri tarihlenir — sunucu
-   * n'i istek aninda [simdi-15, simdi+20] penceresine sokar; oynatici sabit
-   * baslik gonderdigi icin ileri tarih payi, getStreams sonrasi ~35 sn'lik
-   * oynatma gecikmelerini kapsar (aralikli 404 duzeltmesi).
+   * Surum 1.0.7: n, simdi + XSP_PLAYER_MARGIN (20 sn) ileri tarihlenir —
+   * sunucu n'i istek aninda tazelik penceresine (+0..+20 ileri) sokar;
+   * oynatici sabit baslik gonderdigi icin ileri tarih payi, getStreams
+   * sonrasi ~35 sn'lik oynatma gecikmelerini kapsar.
    */
   function playerHeaders() {
     var ph = { 'User-Agent': USER_AGENT, 'Referer': vpOrigin + '/', 'Origin': vpOrigin };
@@ -1063,14 +1070,7 @@ function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
     return ph;
   }
 
-  // AUDIO gruplu master (fastplay tarzi): varyantlar sessiz olabilir ->
-  // master URL + taze X-Sp verilir (surum 1.0.3 davranisi, en iyi cabalar).
-  if (manifest.isMaster && manifest.audio && manifest.audio.length) {
-    console.log(logPrefix + ' ' + suffix + ' AUDIO gruplu master: master URL sunuluyor (en iyi cabalar)');
-    var q0 = manifest.variants && manifest.variants.length && manifest.variants[0].height
-      ? manifest.variants[0].height + 'p' : 'auto';
-    return Promise.resolve([makeStream(suffix + ' | HLS | ' + q0, manifest.url, q0, playerHeaders(), subs, mediaTitle)]);
-  }
+
 
   // Zaten medya playlist (duz akis): dogrudan sun.
   if (manifest.isMedia && (!manifest.variants || !manifest.variants.length)) {
@@ -1117,15 +1117,18 @@ function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
 
   return chain.then(function () {
     var streams = [];
+    // AUDIO gruplu akislarda varyant muxed degildir (ses ayri rendition):
+    // akis adi '(video)' ile isaretlenir.
+    var vNote = hasAudioGroup ? ' (video)' : '';
     for (var s = 0; s < verified.length; s++) {
       var cand = verified[s];
       var q = cand.height ? cand.height + 'p' : 'HLS';
       // ana akis + yedek: X-Sp tek kullanimlik oldugundan oynatici bir sekilde
       // kaniti yakarsa (preflight/çift okuma) yedek girdinin kendi taze X-Sp'si
       // kullanilabilir. Her iki girdi ayni URL, farkli r degerlidir.
-      streams.push(makeStream(suffix + ' | HLS | ' + q, cand.url, q, playerHeaders(), subs, mediaTitle));
+      streams.push(makeStream(suffix + ' | HLS | ' + q + vNote, cand.url, q, playerHeaders(), subs, mediaTitle));
       if (streams.length < 4) {
-        streams.push(makeStream(suffix + ' | HLS | ' + q + ' (yedek)', cand.url, q, playerHeaders(), subs, mediaTitle));
+        streams.push(makeStream(suffix + ' | HLS | ' + q + vNote + ' (yedek)', cand.url, q, playerHeaders(), subs, mediaTitle));
       }
     }
     if (!streams.length) {
@@ -1143,6 +1146,18 @@ function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
     return Promise.resolve([]);
   }
   var tabs = parsePlayerTabs(html);
+  // Surum 1.0.7: FastPlay kaynak adini DOGRUDAN dene (setplay ara adimini
+  // atlar; part_key'siz calisir — canli dogrulandi). Sayfa sekmeleri yedek.
+  var dataPart = extractDataPart(html);
+  if (dataPart) {
+    var hasFast = false;
+    for (var ft = 0; ft < tabs.length; ft++) {
+      if (tabs[ft].player === 'FastPlay') { hasFast = true; break; }
+    }
+    if (!hasFast) {
+      tabs.unshift({ postPart: parseInt(dataPart, 10), player: 'FastPlay', partKey: '' });
+    }
+  }
   if (!tabs.length) {
     console.log(logPrefix + ' kaynak sekmesi bulunamadi');
     return Promise.resolve([]);
@@ -1208,9 +1223,11 @@ function findEpisodeCard(names, season, episode) {
 /**
  * getStreams ana girisi.
  * 1) TMDB/IMDB -> FullHDFilm eslesmesi (arama; yil kapili en iyi aday)
- * 2) film: /<slug>/ sayfasindaki kaynak sekmeleri
- * 3) admin-ajax -> embed -> STP/FSP stream -> master (dizin bazli cozum) ->
- *    varyant dogrulamasi (taze X-Sp) -> medya playlist akislari (surum 1.0.5)
+ * 2) film: /<slug>/ sayfasindaki kaynak sekmeleri (1.0.7: FastPlay tab'i
+ *    data-part'tan sentezlenip once denenir; SetPlay sekmeleri yedek)
+ * 3) admin-ajax -> embed (fastplay dogrudan / setplay XOR) -> FSP stream ->
+ *    master (dizin bazli cozum) -> varyant dogrulamasi (taze X-Sp) ->
+ *    medya playlist akislari (oynaticiya kendi taze X-Sp'siyle)
  */
 function getStreams(id, mediaType, season, episode) {
   var rid = Math.floor(Math.random() * 900000 + 100000);

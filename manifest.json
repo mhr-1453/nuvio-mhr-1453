@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit), PowerSinema (m3u listesi) ve JetFilmIzle (jetfilmizle2.biz) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -153,8 +153,8 @@
     {
       "id": "fullhdfilm",
       "name": "FullHDFilm",
-      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. SetPlay oynatici sayfasindaki window.STP.stream goreli yolu (manifest.php?t=...) oynatici dizinine gore (https://setplay.sbs/player/...) cozulur; her kalite varyanti (medya playlist) scraper tarafindan KENDI taze X-Sp kanit basligiyla dogrulanir ve oynaticiya oyle sunulur. X-Sp tek kullanimliktir (ayni baslikla ikinci okuma kalici 404) ve sunucu n kanitini istek aninda tazelik penceresinde ([simdi-15, simdi+20]) kontrol eder: surum 1.0.6 ile oynatici icin n, sunum anindan 15 sn ileri tarihlenir (sabit X-Sp getStreams sonrasi ~35 sn gecerli) ve her varyant ayrica kendi taze X-Sp'li yedek girdiyle sunulur. Segmentler X-Sp'siz aciktir. Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
-      "version": "1.0.6",
+      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. Surum 1.0.7 yeni fastplay.mom mimarisine gecildi: admin-ajax get_video_url istegi dogrudan player_name=FastPlay embed'ini verir (SetPlay tabanindaki SPG.cerceve XOR zinciri yedek olarak korunur; eski setplay manifest.php zinciri sitede kaldirildi). Fastplay sayfasindaki SPG_A(sp,spT) anahtariyla X-Sp kanit basligi uretilir: n = spT + gecen saniye + 20 sn ileri tarih payi (sunucu istek aninda tazelik penceresinde kontrol eder) ve X-Sp degeri tek kullanimliktir; her istekte yeni r uretilir. Her kalite varyanti (medya playlist) scraper tarafindan taze X-Sp ile bir kez dogrulanir ve oynaticiya kendi X-Sp'siyle sunulur; segmentler X-Sp'siz aciktir. Site ses kanallarini ayri rendition'larda verdiginden AUDIO gruplu akislarda oynaticiya dogrulanmis video varyanti sunulur ((video) etiketli). Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
+      "version": "1.0.7",
       "author": "FullHDFilm Scraper",
       "supportedTypes": [
         "movie",
