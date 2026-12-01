@@ -639,7 +639,7 @@ function resolveEmbed(embedUrl, referer, depth) {
         // 'manifest.php?t=...' oynatici tarafindan sayfa dizinine gore
         // istenir -> https://setplay.sbs/player/manifest.php?t=...
         // (Origin kokune cozum 404 verir: nginx manifest.php'yi kokte
-        // sunmuyor, /player/ dizininde sunuyor — surum 1.0.3'un hatasi.)
+        // sunmuyor, /player/ dizininde sunuyor — surum 1.0.3'in hatasi.)
         try {
           if (fsp.stream.charAt(0) === '/') {
             manifestUrl = embedUrl.split('/').slice(0, 3).join('/') + fsp.stream;
@@ -796,7 +796,7 @@ function commonPrefixLen(a, b) {
  */
 /** Kart URL'sindeki slug'i normalize eder: /moana-izle-1/ -> 'moana'; /mad-max-fury-road/ -> 'madmaxfuryroad'. */
 function slugOfCard(url) {
-  var s = String(url || '').replace(/^https?:\\/\\/[^/]+/, '');
+  var s = String(url || '').replace(/^https?:\/\/[^/]+/, '');
   var tokens = s.split(/[^a-z0-9]+/);
   var kept = [];
   var stopWords = ['izle', 'full', 'hd', 'tek', 'parca', 'izle1', 'film', 'online', 'hdizle'];
