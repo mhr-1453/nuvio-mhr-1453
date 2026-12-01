@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit) ve PowerSinema (m3u listesi) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -119,8 +119,7 @@
       ],
       "logo": "",
       "contentLanguage": [
-        "tr",
-        "en"
+        "tr"
       ],
       "limited": false,
       "disabledPlatforms": [],
@@ -154,8 +153,8 @@
     {
       "id": "fullhdfilm",
       "name": "FullHDFilm",
-      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. SetPlay sarmalayicisini cozer (SPG XOR -> SetPlayer/STP HLS). Kaynak istegi part_key alanini (turkcedublaj / turkcealtyazi) gonderir; bos part_key sunucuda 'Video not found' dondurdugu icin dil sekmeleri ayri akis olarak cozulur. SetPlay oynatici sayfasindaki window.STP.stream (manifest.php, goreli yol) setplay origin'i uzerinden master playlist olarak verilir; taze X-Sp kanit basligi (n=spT formulu) eklenir, token bayatlamissa (404/410) zinciri otomatik tazeleyip yeniden dener. Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
-      "version": "1.0.4",
+      "description": "FullHDFilmizle (fullhdfilmizle.fit) uzerinden Turkce dublajli ve altyazili film akislari. SetPlay oynatici sayfasindaki window.STP.stream goreli yolu (manifest.php?t=...) oynatici dizinine gore (https://setplay.sbs/player/...) cozulur; her kalite varyanti (medya playlist) scraper tarafindan KENDI taze X-Sp kanit basligiyla dogrulanir ve oynaticiya oyle sunulur (X-Sp tek kullanimlik: master + ayni X-Sp ile varyant istegi 404 verdigi icin oynaticiya medya playlist verilir, segmentler X-Sp'siz acik). Token bayatlamissa (404/410) ajax->embed->manifest zinciri otomatik tazelenir. Eslesme yil kapili en iyi aday + URL slug kimlik dogrulamasi ile yapilir.",
+      "version": "1.0.5",
       "author": "FullHDFilm Scraper",
       "supportedTypes": [
         "movie",
