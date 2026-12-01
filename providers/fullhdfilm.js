@@ -42,20 +42,35 @@
 //      Segmentler MPEG-TS icerigi ama .jpg/.png maskeli (CDN maskesi,
 //      s5.gaziemir.cfd / srv.*.cfd) ve MUTLAK URL'dir; segment sunuculari
 //      X-Sp'siz bile acik (canli dogrulandi, surum 1.0.5).
-//   6a. X-SP TEK KULLANIMLIK (surum 1.0.5, canli dogrulandi): ayni X-Sp
-//      basligiyla IKINCI playlist istegi 404 doner:
+//   6a. X-SP TEK KULLANIMLIK (canli dogrulandi): ayni X-Sp basligiyla IKINCI
+//      playlist istegi KALICI olarak 404 doner (dakikalar sonra da denendi):
 //        master(X-Sp1) -> varyant(X-Sp1) = 404;  varyant(X-Sp2 taze) = 200;
-//        ayni varyanti X-Sp1 ile tekrar okumak = 404.
+//        ayni varyanti X-Sp1 ile tekrar okumak = 404; X-Sp'siz okuma = 404
+//        (isitilmis token bile kanit ister).
 //      Bu yuzden oynaticiya MASTER URL verilemez: oynatici master'i
 //      okuduktan sonra varyanti ayni X-Sp ile ister ve 404 yer (surum
 //      1.0.3'un oynatici 404'u bu yuzdendi). DOGRU AKIS: her varyant
-//      (medya playlist) URL'si scraper tarafindan TAZE X-Sp ile dogrulanir
-//      ve oynaticiya kendi taze X-Sp'siyle sunulur. Oynatici medya
-//      playlist'ini bir kez okur, segmentler (X-Sp'siz acik) sorunsuz akar.
+//      (medya playlist) URL'si scraper tarafindan TAZE X-Sp ile bir
+//      kez dogrulanir ve oynaticiya kendi X-Sp'siyle sunulur. Oynatici
+//      medya playlist'ini bir kez okur, segmentler (X-Sp'siz acik)
+//      sorunsuz akar. Kanit yakan oynatici durumlarina karsi her varyant
+//      ayrica "(yedek)" girdiyle kendi taze X-Sp'siyle sunulur (1.0.6).
 //   6b. SES YAPISI: SetPlay varyantlarinin TS segmentleri MUXED (H.264 +
-//      AAC, ffprobe dogrulandi) — varyant akisi seslidir. Master'da AUDIO
+//      AAC, ffprobe dogrulandı) — varyant akisi seslidir. Master'da AUDIO
 //      grubu olan (fastplay) akislarda varyant sessiz olabilir; bu durumda
 //      master URL + taze X-Sp verilir (en iyi cabalar modu).
+//   6c. N TAZEZLIK PENCERESI (1.0.6, aralikli 404'un kok nedeni — canli
+//      olcum 2026-12): sunucu n degerini ISTEK ANINDA kontrol eder:
+//        n = simdi - 15 -> 200;  n = simdi - 20 -> 404;
+//        n = simdi + 20 -> 200;  n = simdi + 25 -> 404.
+//      Yani gecerli aralik yaklasik [simdi - 15, simdi + 20]. Tarayicida
+//      SPG kutuphanesi her istekte n'i yeniden hesapladigi icin tarayici
+//      hep gecerlidir; oynatici ise SABIT baslik gonderir. 1.0.2-1.0.5'te
+//      n=spT baglanip kaliyordu: scrape ile oynatma arasindaki gecikme
+//      pencereyi astiginda oynatici 404 aliyordu. 1.0.6'da oynatici
+//      icin n, sunum anindan XSP_PLAYER_MARGIN (15 sn) ileri tarihlenir
+//      -> sabit X-Sp getStreams sonrasi ~35 sn gecerli. Daha gec
+//      oynatmalarda akis listesi yeniden yuklenmelidir.
 //   6. VERIFY TOKEN OMRU: master.txt URL'sindeki verify=<epoch>- parametresi
 //      ~11 saat gecerlidir; suresi dolan token 404/410 dondurur. Scraper her
 //      getStreams cagrisinda zinciri taze cozer; ayrica bayat token (404/410)
@@ -212,15 +227,30 @@ function fnv1a(str) {
 }
 
 /**
- * X-Sp kanit basligi (surum 1.0.2, yeni scraper formulu):
- *   X-Sp = <spT>.<rastgele36>.<fnv1a(sp + '|' + spT + '|' + r)>
- * master (fastplay.mom) icin n TAM OLARAK spT olmalidir; segment sunuculari
- * toleranslidir. (Eski formul n=guncel epoch idi; sunucu su an ikisini de
- * kabul etse de spT her kosulda birebir dogru oldugu icin buna gecildi.)
+ * X-Sp kanit basligi (surum 1.0.6):
+ *   X-Sp = <n>.<rastgele36>.<fnv1a(sp + '|' + n + '|' + r)>
+ * n = spT + (embed sayfasi indirilinceye kadar gecen saniye) + ileri tarih payi.
+ * Sunucu n'i ISTEK ANINDA tazelik penceresine sokar (2026-12 canli olcum:
+ * gecmis ~15 sn, gelecek ~20 sn; pencere disinda 404). SPG kutuphanesi
+ * tarayicida her istekte n'i yeniden hesapladigi icin tarayici hep gecerlidir;
+ * oynatici ise sabit baslik gonderir. Bu yuzden oynatici icin n, akisin
+ * oynaticiya sunuldugu andan XSP_PLAYER_MARGIN sn ileri tarihlenir: boylece
+ * sabit X-Sp, getStreams sonrasi ~35 sn boyunca gecerli kalir.
+ * (1.0.2-1.0.5'te n=spT baglanip kalirdi; scrape ile oynatma arasindaki
+ * gecikmede n bayatlar ve oynatici 404 alirdi — aralikli 404'un kok nedeni.)
  */
-function makeXSp(sp, spT) {
+var XSP_PLAYER_MARGIN = 15;
+
+function makeXSp(sp, nStr) {
   var r = Math.floor(Math.random() * 2176782336).toString(36);
-  return spT + '.' + r + '.' + fnv1a(sp + '|' + spT + '|' + r);
+  return nStr + '.' + r + '.' + fnv1a(sp + '|' + nStr + '|' + r);
+}
+
+/** Istek anindaki n degeri: spT + embed'den bu yana gecen saniye + ileri tarih payi. */
+function xspN(spg, marginSec) {
+  var elapsed = (spg && spg.embedAt) ? Math.floor((Date.now() - spg.embedAt) / 1000) : 0;
+  var base = (spg && spg.spT) ? spg.spT : 0;
+  return String(base + elapsed + (marginSec || 0));
 }
 
 // ==========================================================================================
@@ -423,7 +453,7 @@ function parseFspConfig(html) {
   // tracks dizisi duz nesnelerden olusur; ilk ']' + ',' + yeni satir dizinin sonudur.
   // DIKKAT: literal [ ve ] karakterleri '[[]' / '[^]*?' biciminde KULLANILMAZ —
   // '[[^]*?]' JS tarafindan '[ ve ^ karakterlerinden olusan sinif *? ]' olarak
-  // yanlis parse edilir (surum 1.0.2: kanitlanmis \\[\\s\\S]*?\\] deseni kullanilir).
+  // yanlis parse edilir (surum 1.0.2: kanitlanmis \\s deseni kullanilir).
   var tracksRe = new RegExp('tracks\\s*:\\s*(\\[[\\s\\S]*?\\])\\s*,\\s*\\n', 'i');
   var sm = streamRe.exec(raw);
   var tm = typeRe.exec(raw);
@@ -458,7 +488,8 @@ function extractSpgConfig(html) {
   if (!m) return null;
   try {
     var cfg = JSON.parse(m[1]);
-    return { sp: cfg.sp || null, spT: cfg.spT || null };
+    // embedAt: n tazelik hesabi icin sayfanin indirildigi an (surum 1.0.6)
+    return { sp: cfg.sp || null, spT: cfg.spT || null, embedAt: Date.now() };
   } catch (e) {
     return null;
   }
@@ -486,7 +517,7 @@ function fetchManifest(manifestUrl, refererUrl, spg) {
     'Referer': origin + '/',
     'Origin': origin,
   };
-  if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, spg.spT);
+  if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, xspN(spg, 0));
   return siteGet(manifestUrl, {
     accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
     referer: origin + '/',
@@ -522,7 +553,7 @@ function fetchPlaylistKind(url, refererOrigin, spg) {
     'Referer': refererOrigin + '/',
     'Origin': refererOrigin,
   };
-  if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, spg.spT);
+  if (spg && spg.sp) headers['X-Sp'] = makeXSp(spg.sp, xspN(spg, 0));
   return siteGet(url, {
     accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
     referer: refererOrigin + '/',
@@ -1019,10 +1050,16 @@ function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
         : hrs + ' saat gecerli'));
   }
 
-  /** Bir aday URL icin oynatici header seti (her akis KENDI taze X-Sp'sini alir). */
+  /**
+   * Bir aday URL icin oynatici header seti (her akis KENDI X-Sp'sini alir).
+   * Surum 1.0.6: n, simdi + XSP_PLAYER_MARGIN sn ileri tarihlenir — sunucu
+   * n'i istek aninda [simdi-15, simdi+20] penceresine sokar; oynatici sabit
+   * baslik gonderdigi icin ileri tarih payi, getStreams sonrasi ~35 sn'lik
+   * oynatma gecikmelerini kapsar (aralikli 404 duzeltmesi).
+   */
   function playerHeaders() {
     var ph = { 'User-Agent': USER_AGENT, 'Referer': vpOrigin + '/', 'Origin': vpOrigin };
-    if (spg && spg.sp) ph['X-Sp'] = makeXSp(spg.sp, spg.spT);
+    if (spg && spg.sp) ph['X-Sp'] = makeXSp(spg.sp, xspN(spg, XSP_PLAYER_MARGIN));
     return ph;
   }
 
@@ -1083,7 +1120,13 @@ function tabResultToStreams(res, idx, mediaTitle, logPrefix) {
     for (var s = 0; s < verified.length; s++) {
       var cand = verified[s];
       var q = cand.height ? cand.height + 'p' : 'HLS';
+      // ana akis + yedek: X-Sp tek kullanimlik oldugundan oynatici bir sekilde
+      // kaniti yakarsa (preflight/çift okuma) yedek girdinin kendi taze X-Sp'si
+      // kullanilabilir. Her iki girdi ayni URL, farkli r degerlidir.
       streams.push(makeStream(suffix + ' | HLS | ' + q, cand.url, q, playerHeaders(), subs, mediaTitle));
+      if (streams.length < 4) {
+        streams.push(makeStream(suffix + ' | HLS | ' + q + ' (yedek)', cand.url, q, playerHeaders(), subs, mediaTitle));
+      }
     }
     if (!streams.length) {
       console.log(logPrefix + ' ' + suffix + ' dogrulanmis varyant yok (akis verilmedi)');
