@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.9.6",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit) ve PowerSinema (m3u listesi) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.9.7",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), FullHDFilm (fullhdfilmizle.fit), PowerSinema (m3u listesi) ve JetFilmIzle (jetfilmizle2.biz) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -169,6 +169,31 @@
       "contentLanguage": [
         "tr",
         "en"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "jetfilmizle",
+      "name": "JetFilmIzle",
+      "description": "JetFilmizle (jetfilmizle2.biz) uzerinden Turkce film, dizi ve anime akislari. Izleme sayfasindaki data-pv slug'i provider s.php uzerinden window.__PLAYER__ config'ine (HLS master + token + altyazilar) cozulur; token IP'ye baglidir ve istekler izleme sayfasi origini referer'i ile gonderilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "version": "1.0.0",
+      "author": "JetFilmIzle Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/jetfilmizle.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "ja"
       ],
       "limited": false,
       "disabledPlatforms": [],
