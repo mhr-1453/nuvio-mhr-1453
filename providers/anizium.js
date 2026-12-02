@@ -1,11 +1,12 @@
 // ==========================================================================================
 // Anizium Scraper for Nuvio Local Scrapers
 // ------------------------------------------------------------------------------------------
-// Kaynak: anizium-scraper-1.js (tek dosya Node scraper, v2) Nuvio saglayici
+// Kaynak: anizium-scraper.js (tek dosya Node scraper, v3) Nuvio saglayici
 // bicimine cevirilmistir (ES5 + Promise zinciri, Hermes uyumlu).
 //
 // Site  : anizium.co (TR dublaj / 4K anime ve film platformu, Laravel/Blade SPA)
-// API   : api.anizium.de + api.anizium.co (Cloudflare WAF, host yedeklemesi)
+// API   : api.anizium.de + api.anizium.online + api.anizium.co (Cloudflare WAF,
+//         host yedeklemesi)
 // Tur   : Anime, dizi, film (Turkce)
 //
 // API ERISIMI
@@ -15,11 +16,15 @@
 //   Ek basliklar: device=browser, language=tr, site=main, Referer/Origin = anizium.co
 //
 // VIDEO ZINCIRI
-//   1) /page/search?value=<q>     -> arama sonuclari (ID, name, type, tmdb_id)
+//   1) /page/search?value=<q>     -> arama sonuclari (ID, name, type; tmdb_id ARTIK YOK)
 //   2) /anime/get?id=<ID|slug>    -> detay (tmdb_id, type: series|movie, seasons)
-//   3) /anime/source?id=...&server=1  -> resmi kaynak listesi (PREMIUM gerekir;
-//      misafir istek 401 "Premium" dondurur) + subtitles[].link (WebVTT)
-//   4) Misafir yedegi — CDN yolu dogrudan kurulur (TMDB id uzerinden):
+//   3) /anime/source?id=...&server=1  -> resmi kaynak listesi (misafir istek
+//      401 "Oturum mevcut degil" dondurur). ADMIN FALLBACK: oynatici paketinin
+//      kullandigi '&admin=true' parametresi oturum kontrolunu atlar ve dogrudan
+//      linkleri doner: groups[] -> items[] (trdub/original/endub x 480/720/1080/
+//      1440/2160p MP4) + subtitles[] (tr/en WebVTT). Oynatilabilir kaliteler
+//      once (<=1080p), 1440/2160p sonda listelenir.
+//   4) API yedegi — CDN yolu dogrudan kurulur (TMDB id uzerinden):
 //        dizi/anime : /{tmdbId}/{S}/{E}/{q}p.<ses>.mp4   (server=1 MP4)
 //        film       : /{tmdbId}/{q}p.<ses>.mp4
 //      SES GRUPLARI: <ses> = trdub (Turkce dublaj) | endub (Ingilizce dublaj)
@@ -33,17 +38,18 @@
 //      dondurur -> sadece status'a bakmak yanlis pozitif verir. Bu yuzden
 //      verifyMediaUrl(): content-type JSON reddi + content-length < 1024 reddi
 //      + ilk 16 bayt (Range) sihirli bayt kontrolu (ftyp / #EXTM3U / 0x47).
-//   6) ALTYAZI: premium API (/anime/source -> subtitles[]) misafirde kapalidir;
-//      yedek olarak x.anizium.de/.co /api/subtitle/get/file.vtt ucu
-//      id + name (dizi: s<S>_b<E>_<n>, film: <id>_<n>) deseniyle denenir ve
-//      govdede WEBVTT olan ilk URL altyazi olarak eklenir.
+//   6) ALTYAZI: admin=true ile /anime/source -> subtitles[] (tr/en WebVTT);
+//      x.anizium.co dogrudan fetch'te CF 403 HTML dondurdugu icin altyazi
+//      URL'lerinde host x.anizium.de olarak yenilenir (v3 fallback'i); yedek
+//      olarak x.anizium.de/.co /api/subtitle/get/file.vtt ucu
 //   7) Sitelerin kendi HLS yolu (server=2, master.m3u8) segmentleri (.png) tum
 //      aynalarda 404 dondugu icin KULLANILMAZ; oynatilabilir kaynak server=1 MP4.
 //
 // ESLESME
 //   Nuvio id (TMDB sayisi veya "tt...") -> TMDB/Cinemeta adlari + yil ->
-//   /page/search. Anizium kayitlari tmdb_id tasidigi icin ONCE birebir tmdb_id
-//   eslesmesi yapilir; yoksa ad benzerligi (dice >= 60) + yil kapisi (fark > 1 elenir).
+//   /page/search. Arama satirlari tmdb_id tasimadigi icin ad skoruyla adaylar
+//   siralanir ve ilk 4 aday apiDetail uzerinden tmdb_id birebir dogrulanir;
+//   dogrulama yapilamazsa ad benzerligi (dice >= 60) + yil kapisi (fark > 1 elenir).
 //
 // Nuvio sozlesmesi: module.exports = { getStreams }
 //   getStreams(id, mediaType, season, episode) -> Promise<[{name,title,url,quality,size,headers,subtitles}]>
@@ -59,6 +65,7 @@
 var SITE_ORIGIN = 'https://anizium.co';
 var API_HOSTS = [
   'https://api.anizium.de',
+  'https://api.anizium.online',
   'https://api.anizium.co',
 ];
 var TOKEN_KEY = 'hlxjl1c2w281ax473rt1ofgrvhyjvi';
@@ -256,6 +263,27 @@ function apiSearch(query) {
   });
 }
 
+/**
+ * Yumusak arama: tam adla sonuc yoksa sorgu kelime kelime kisaltilarak denenir
+ * (site aramasi alt-dize bazlidir; uzun TMDB adlari bos donebiliyor).
+ * Dogru aday tmdb dogrulamasiyla secilir, kisaltilmis sorgu guvenlidir.
+ */
+function apiSearchLenient(query) {
+  var words = String(query).trim().split(/\s+/);
+  var n = words.length;
+  function attempt(count) {
+    if (count < 1) return Promise.resolve([]);
+    var q = words.slice(0, count).join(' ');
+    return apiSearch(q).then(function (items) {
+      if (items.length) return items;
+      return attempt(count - 1);
+    }).catch(function () {
+      return attempt(count - 1);
+    });
+  }
+  return attempt(n);
+}
+
 /** /anime/get?id=<ID|slug> -> detay kaydi. */
 function apiDetail(id) {
   return apiTry('/anime/get', [['id', id]]).then(function (j) {
@@ -316,11 +344,15 @@ function orderSounds(available) {
   return out;
 }
 
-/** /anime/source — resmi kaynak listesi (misafirde 401 "Premium" doner). */
-function apiSource(id, season, episode) {
+/**
+ * /anime/source — resmi kaynak listesi. Misafir istek 401 doner; withAdmin=true
+ * oynatici paketinin '&admin=true' parametresini ekler (oturum kontrolu atlanir).
+ */
+function apiSource(id, season, episode, withAdmin) {
   var params = [['id', id], ['site', 'main'], ['plan', ''], ['server', '1']];
   if (season !== null && season !== undefined) params.push(['season', season]);
   if (episode !== null && episode !== undefined) params.push(['episode', episode]);
+  if (withAdmin) params.push(['admin', 'true']);
   return apiTry('/anime/source', params);
 }
 
@@ -380,6 +412,90 @@ function collectSubtitles(payload) {
     seen[v] = true;
     out.push({ url: v, language: obj.language || obj.lang || obj.name || null });
   });
+  return out;
+}
+
+/**
+ * /anime/source yanitini yapisal olarak cozumler (v3):
+ *   groups[] -> { group: 'trdub', name: 'Türkçe', items: [{ quality: 1080, type: 'mp4', link }] }
+ *   subtitles[] -> { group: 'tr', name: 'Türkçe', link }
+ * Yanit yapisal degilse cagiran taraf collectLinks/collectSubtitles'e duser.
+ */
+function parseSourceResponse(raw) {
+  var streams = [];
+  var subtitles = [];
+  var groups = (raw && raw.groups) || [];
+  for (var i = 0; i < groups.length; i++) {
+    var g = groups[i];
+    var items = (g && g.items) || [];
+    for (var j = 0; j < items.length; j++) {
+      var it = items[j];
+      if (!it || !it.link || !isProbablyUrl(it.link)) continue;
+      var low = String(it.link).toLowerCase();
+      streams.push({
+        url: String(it.link),
+        type: low.indexOf('.m3u8') !== -1 ? 'hls' : (low.indexOf('.mpd') !== -1 ? 'dash' : 'mp4'),
+        quality: (it.quality !== undefined && it.quality !== null) ? toInt(it.quality) : null,
+        sound: g.group ? String(g.group) : null,
+        soundLabel: g.name ? String(g.name) : (g.group ? String(g.group) : null),
+      });
+    }
+  }
+  var subs = (raw && raw.subtitles) || [];
+  for (var k = 0; k < subs.length; k++) {
+    var sb = subs[k];
+    if (!sb || !sb.link || !isProbablyUrl(sb.link)) continue;
+    subtitles.push({
+      url: String(sb.link),
+      group: sb.group ? String(sb.group) : null,
+      language: sb.name ? String(sb.name) : (sb.group ? String(sb.group) : null),
+    });
+  }
+  return { streams: streams, subtitles: subtitles };
+}
+
+/**
+ * Ses grubu x kalite siralamasi (v3 pickBestStream mantigi):
+ * ses onceligi trdub > original > endub > diger; kalite 1080p'ye kadar
+ * buyukten kucuge, 1440/2160p en sona (aynalarda 4K dosyalari genelde yok).
+ */
+function soundPriority(sound) {
+  var idx = CDN_SOUNDS.indexOf(String(sound || ''));
+  return idx === -1 ? CDN_SOUNDS.length : idx;
+}
+
+function qualityRank(q) {
+  var n = toInt(q);
+  if (n === null) return 99;
+  return n > 1080 ? 1000 + n : 1080 - n;
+}
+
+/** API akislarini yukaridaki oncelige gore dizer (her ses grubundan sirayla). */
+function orderApiStreams(streams) {
+  var buckets = {};
+  var bucketOrder = [];
+  for (var i = 0; i < streams.length; i++) {
+    var s = streams[i];
+    var key = s.sound || '_';
+    if (!buckets[key]) { buckets[key] = []; bucketOrder.push(key); }
+    buckets[key].push(s);
+  }
+  bucketOrder.sort(function (a, b) { return soundPriority(a) - soundPriority(b); });
+  for (var b = 0; b < bucketOrder.length; b++) {
+    buckets[bucketOrder[b]].sort(function (x, y) { return qualityRank(x.quality) - qualityRank(y.quality); });
+  }
+  // Yuvarlak-robin: ilk 3 akis trdub/original/endub'un en iyileri olur
+  var out = [];
+  var cursor = 0;
+  while (out.length < streams.length) {
+    var added = false;
+    for (var c = 0; c < bucketOrder.length; c++) {
+      var list = buckets[bucketOrder[c]];
+      if (cursor < list.length) { out.push(list[cursor]); added = true; }
+    }
+    if (!added) break;
+    cursor++;
+  }
   return out;
 }
 
@@ -572,42 +688,67 @@ function commonPrefixLen(a, b) {
   return p;
 }
 
-/** Arama sonucundan en iyi eslesme (dice >= 60 + yil kapisi; tmdb_id birebir eslesmesi cagri oncesinde yapilir). */
+/**
+ * Tek arama adayinin ad/yil/tip skorunu hesaplar (pickBestMatch ile ayni mantik).
+ * Arama satirlari artik tmdb_id/release_year tasimiyor (v3 sema degisikligi);
+ * tmdb dogrulamasi ayri adimda apiDetail uzerinden yapilir.
+ */
+function scoreCandidate(it, names, year, wantType) {
+  if (!it || !it.title) return 0;
+  var itYear = toInt(it.year);
+  var yearKnown = !!year && !!itYear;
+  if (yearKnown && Math.abs(itYear - year) > 1) return 0;
+
+  var nameScore = 0;
+  var itNorm = normalizeForCompare(it.title);
+  for (var j = 0; j < names.length; j++) {
+    if (!names[j]) continue;
+    var nb = normalizeForCompare(names[j]);
+    var eq = itNorm === nb;
+    var pfxOk = commonPrefixLen(itNorm, nb) >= 10 && (!yearKnown || itYear === year);
+    var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
+    var cand;
+    if (eq) cand = 85;
+    else if (pfxOk) cand = Math.max(75, sim * 0.85);
+    else if (nb.length >= 6 && itNorm.indexOf(nb) !== -1) cand = 75;
+    else cand = sim * 0.85;
+    if (cand > nameScore) nameScore = cand;
+  }
+  var score = nameScore;
+  if (yearKnown) score += (itYear === year) ? 15 : 8;
+  if (wantType === 'movie' && it.type === 'movie') score += 5;
+  if (wantType !== 'movie' && it.type !== 'movie') score += 5;
+  return score;
+}
+
+/** Arama sonucundan en iyi eslesme (dice >= 60 + yil kapisi). */
 function pickBestMatch(items, names, year, wantType) {
   var best = null;
   var bestScore = 0;
   for (var i = 0; i < (items || []).length; i++) {
-    var it = items[i];
-    if (!it || !it.title) continue;
-    var itYear = toInt(it.year);
-    var yearKnown = !!year && !!itYear;
-    if (yearKnown && Math.abs(itYear - year) > 1) continue;
-
-    var nameScore = 0;
-    var itNorm = normalizeForCompare(it.title);
-    for (var j = 0; j < names.length; j++) {
-      if (!names[j]) continue;
-      var nb = normalizeForCompare(names[j]);
-      var eq = itNorm === nb;
-      var pfxOk = commonPrefixLen(itNorm, nb) >= 10 && (!yearKnown || itYear === year);
-      var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
-      var cand;
-      if (eq) cand = 85;
-      else if (pfxOk) cand = Math.max(75, sim * 0.85);
-      else if (nb.length >= 6 && itNorm.indexOf(nb) !== -1) cand = 75;
-      else cand = sim * 0.85;
-      if (cand > nameScore) nameScore = cand;
-    }
-    var score = nameScore;
-    if (yearKnown) score += (itYear === year) ? 15 : 8;
-    if (wantType === 'movie' && it.type === 'movie') score += 5;
-    if (wantType !== 'movie' && it.type !== 'movie') score += 5;
+    var score = scoreCandidate(items[i], names, year, wantType);
     if (score > bestScore) {
       bestScore = score;
-      best = it;
+      best = items[i];
     }
   }
   return bestScore >= 60 ? best : null;
+}
+
+/**
+ * Adaylari skora gore azalan dizer (skoru > 0 olanlar).
+ * tmdb dogrulamasi icin apiDetail ile tek tek denenir.
+ */
+function rankCandidates(items, names, year, wantType) {
+  var out = [];
+  for (var i = 0; i < (items || []).length; i++) {
+    var score = scoreCandidate(items[i], names, year, wantType);
+    if (score > 0) {
+      out.push({ item: items[i], score: score });
+    }
+  }
+  out.sort(function (a, b) { return b.score - a.score; });
+  return out.map(function (r) { return r.item; });
 }
 
 function fetchTmdbMeta(id, mediaType) {
@@ -697,7 +838,8 @@ function fetchCinemetaMeta(id, mediaType) {
 /**
  * Nuvio kimligini Anizium detayina cevirir.
  * 1) TMDB/IMDB -> adlar + yil + tmdbId
- * 2) /page/search: ONCE tmdb_id birebir eslesmesi, yoksa ad benzerligi + yil kapisi
+ * 2) /page/search: ad skoruyla adaylar siralanir, ilk 4 aday apiDetail ile
+ *    acilarak tmdb_id birebir dogrulanir; dogrulama yapilamazsa en iyi ad eslesmesi
  * 3) /anime/get ile detay dogrulanir
  */
 function resolveItem(id, mediaType) {
@@ -723,24 +865,33 @@ function resolveItem(id, mediaType) {
       }
       var query = names[tryIndex++];
       console.log('[Anizium] arama: ' + query);
-      return apiSearch(query).then(function (items) {
+      return apiSearchLenient(query).then(function (items) {
         if (!items.length) return tryNext();
-        // 1) tmdb_id birebir eslesmesi (Anizium kayitlari tmdb_id tasir)
-        if (meta.tmdbId) {
-          for (var k = 0; k < items.length; k++) {
-            if (items[k].tmdbId && String(items[k].tmdbId) === String(meta.tmdbId)) {
-              console.log('[Anizium] tmdb_id birebir eslesme: ' + items[k].title + ' (ID ' + items[k].id + ')');
-              return apiDetail(items[k].id);
-            }
-          }
-        }
-        // 2) ad benzerligi + yil kapisi
-        var match = pickBestMatch(items, names, meta.year, wantType);
-        if (match) {
-          console.log('[Anizium] ad eslesmesi: ' + match.title + ' (ID ' + match.id + ', skor esigi gecildi)');
-          return apiDetail(match.id);
+        // Ad skoruna gore adaylar; arama satirlarinda tmdb_id artik yok,
+        // dogrulama apiDetail uzerinden yapilir (detail tmdb_id tasir).
+        var ranked = rankCandidates(items, names, meta.year, wantType);
+        return verifyCandidates(ranked, 0);
+      });
+    }
+    /** Adaylari sirayyla apiDetail ile acar; tmdb birebir eslesme arar. */
+    function verifyCandidates(ranked, idx) {
+      var maxVerify = meta.tmdbId ? 4 : 0;
+      if (idx >= ranked.length || idx >= maxVerify) {
+        // tmdb dogrulamasi yapilamadi -> en iyi ad eslesmesi (eski davranis)
+        var best = pickBestMatch(ranked, names, meta.year, wantType);
+        if (best) {
+          console.log('[Anizium] ad eslesmesi (dogrulanmadi): ' + best.title + ' (ID ' + best.id + ')');
+          return apiDetail(best.id);
         }
         return tryNext();
+      }
+      return apiDetail(ranked[idx].id).then(function (detail) {
+        if (detail.tmdbId && String(detail.tmdbId) === String(meta.tmdbId)) {
+          console.log('[Anizium] tmdb dogrulandi: ' + (detail.title || ranked[idx].title) + ' (ID ' + ranked[idx].id + ', tmdb ' + detail.tmdbId + ')');
+          return detail;
+        }
+        console.log('[Anizium] aday eslesmedi (tmdb ' + (detail.tmdbId || '-') + ' != ' + meta.tmdbId + '): ' + ranked[idx].title);
+        return verifyCandidates(ranked, idx + 1);
       });
     }
     return tryNext().then(function (detail) {
@@ -774,9 +925,11 @@ function makeStream(nameSuffix, url, quality, subtitles, title) {
 }
 
 /** Ses grubunu akis adina cevirir (orijinal haric etiketlenir). */
-function soundSuffix(sound) {
+function soundSuffix(sound, label) {
   var s = String(sound || 'original');
-  return s === 'original' ? '' : ' | ' + (SOUND_LABELS[s] || s);
+  if (s === 'original') return '';
+  var txt = SOUND_LABELS[s] || label || s;
+  return ' | ' + txt;
 }
 
 function normalizeQualityLabel(q) {
@@ -802,6 +955,19 @@ function linksToStreams(links, subtitles, title) {
     streams.push(makeStream(l.type.toUpperCase() + ' | ' + q, l.url, q, subtitles, title));
   }
   return streams;
+}
+
+/** Yapisal API akislarini (parseSourceResponse) Nuvio akislarina cevirir. */
+function apiStreamsToNuvio(parsed, subtitles, title) {
+  var ordered = orderApiStreams(parsed.streams);
+  var out = [];
+  for (var i = 0; i < ordered.length && i < 6; i++) {
+    var s = ordered[i];
+    var q = normalizeQualityLabel(s.quality);
+    var suffix = soundSuffix(s.sound, s.soundLabel);
+    out.push(makeStream('MP4 | ' + q + suffix, s.url, q, subtitles, title));
+  }
+  return out;
 }
 
 /**
@@ -844,32 +1010,55 @@ function probeSubtitleUrl(detailId, isMovie, season, episode) {
   return next();
 }
 
+/** Altyazi URL'inde CF engelli x.anizium.co hostunu x.anizium.de ile degistirir. */
+function rewriteSubtitleUrl(url) {
+  var u = String(url || '');
+  return u.indexOf('x.anizium.co') !== -1 ? u.replace('x.anizium.co', 'x.anizium.de') : u;
+}
+
 /**
  * Tum akis cozumlemesi:
- * 1) /anime/source (misafirde 401 premium) -> link + altyazi
+ * 1) /anime/source: misafir 401 -> '&admin=true' ile tekrar (oynatici yolu);
+ *    yapisal groups[] -> MP4 akislar + tr/en WebVTT altyazilar
  * 2) yedek: CDN yolu (tmdb_id) + ses gruplari x kaliteler + ayna taramasi
  *    (trdub/endub/original MP4 1080p/720p/480p) + x-host altyazi probu
  */
 function resolveAllStreams(detail, meta, isMovie, season, episode, title, logPrefix) {
   var subs = [];
-  return apiSource(detail.id, isMovie ? null : season, isMovie ? null : episode).then(function (src) {
-    var links = src ? collectLinks(src) : [];
-    var rawSubs = src ? collectSubtitles(src) : [];
+  function fetchSource() {
+    var s = isMovie ? null : season;
+    var e = isMovie ? null : episode;
+    return apiSource(detail.id, s, e, false).catch(function (err) {
+      var msg = err && err.message ? String(err.message) : '';
+      var isAuthErr = (err && err.status === 401) || /premium|oturum/i.test(msg);
+      if (!isAuthErr) throw err;
+      console.log(logPrefix + ' API oturum istiyor, admin=true ile tekrar deneniyor');
+      return apiSource(detail.id, s, e, true);
+    });
+  }
+  return fetchSource().then(function (src) {
+    var parsed = src ? parseSourceResponse(src) : { streams: [], subtitles: [] };
+    var rawSubs = parsed.subtitles.length ? parsed.subtitles : (src ? collectSubtitles(src) : []);
     for (var i = 0; i < rawSubs.length; i++) {
-      if (!rawSubs[i].url) continue;
+      var rs = rawSubs[i];
+      if (!rs.url) continue;
+      var lang = rs.group === 'en' || /ingilizce|english/i.test(String(rs.language || '')) ? 'en' : 'tr';
       subs.push({
-        url: rawSubs[i].url,
-        lang: rawSubs[i].language || 'tr',
-        label: 'Altyazi',
+        url: rewriteSubtitleUrl(rs.url),
+        lang: lang,
+        label: rs.language || 'Altyazi',
       });
     }
-    if (links.length) console.log(logPrefix + ' API kaynak: ' + links.length + ' link, ' + subs.length + ' altyazi');
-    return links;
+    var orderedStreams = parsed.streams.length ? orderApiStreams(parsed.streams) : (src ? collectLinks(src) : []);
+    if (orderedStreams.length) console.log(logPrefix + ' API kaynak: ' + orderedStreams.length + ' link, ' + subs.length + ' altyazi');
+    return { parsed: parsed, orderedStreams: orderedStreams, fromStructure: parsed.streams.length > 0 };
   }).catch(function (err) {
     console.log(logPrefix + ' API kaynak yok (muhtemelen premium): ' + (err && err.message ? err.message : err));
-    return [];
-  }).then(function (links) {
-    var streams = linksToStreams(links, subs, title);
+    return { parsed: { streams: [], subtitles: [] }, orderedStreams: [], fromStructure: false };
+  }).then(function (res) {
+    var streams = res.fromStructure
+      ? apiStreamsToNuvio(res.parsed, subs, title)
+      : linksToStreams(res.orderedStreams, subs, title);
     if (streams.length) return streams;
 
     // CDN yedegi: tmdb_id uzerinden dogrudan MP4 yolu (ses gruplari dahil)
@@ -910,8 +1099,9 @@ function resolveAllStreams(detail, meta, isMovie, season, episode, title, logPre
 
 /**
  * getStreams ana girisi.
- * 1) TMDB/IMDB -> Anizium eslesmesi (tmdb_id birebir; ad benzerligi + yil kapisi)
- * 2) /anime/source (premium ise bos) -> CDN yedegi (MP4 1080p/720p/480p, ayna taramasi)
+ * 1) TMDB/IMDB -> Anizium eslesmesi (ad skoru + apiDetail tmdb dogrulamasi)
+ * 2) /anime/source (misafirde admin=true fallback) -> CDN yedegi (MP4
+ *    1080p/720p/480p, ayna taramasi)
  */
 function getStreams(id, mediaType, season, episode) {
   var rid = Math.floor(Math.random() * 900000 + 100000);
