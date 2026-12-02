@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.14.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.15.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe) ve FilmIzleBaba (filmizlebabam.click) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -195,6 +195,31 @@
       "contentLanguage": [
         "tr",
         "ja"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "filmizlebaba",
+      "name": "FilmIzleBaba",
+      "description": "FilmIzleBaba (filmizlebabam.click) uzerinden Turkce film, dizi ve anime akislari. Izleme/bolum sayfasindaki data-pv slug'i Pilavyer provider s.php uzerinden window.__PLAYER__ config'ine (HLS master + token + altyazilar) cozulur; data-pv bulunamazsa vidara.to/api/stream yedegi kullanilir. Token IP'ye baglidir ve istekler izleme sayfasi origini referer'i ile gonderilir. Master'da tr/en cift ses kanali vardir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "version": "1.0.0",
+      "author": "FilmIzleBaba Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/filmizlebaba.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "en"
       ],
       "limited": false,
       "disabledPlatforms": [],
