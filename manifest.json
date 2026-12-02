@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.10.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz) ve Filmmodu (filmmodu.cafe) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.11.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe) ve Anizium (anizium.co) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -190,6 +190,31 @@
       "enabled": true,
       "formats": [
         "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "ja"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "anizium",
+      "name": "Anizium",
+      "description": "Anizium (anizium.co) uzerinden Turkce altyazili anime, dizi ve film akislari. Klaus API (api.anizium.de/co) aramasi Cf-Control XOR token ile acilir; eslesme arama kayitlarindaki tmdb_id uzerinden yapilir (ad benzerligi + yil kapisi yedek). Kaynak Anizium CDN aynalarindan (f/a/k/r/x.aniziumserver.sbs/.site) dogrudan MP4 olarak cozulur (1080p/720p/480p, original ses); CDN isteklerinde Referer: https://anizium.co/ zorunludur. API kaynak ucu premium gerektirdigi icin misafir isteklerinde dogrudan CDN yolu kullanilir.",
+      "version": "1.0.0",
+      "author": "Anizium Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/anizium.js",
+      "enabled": true,
+      "formats": [
+        "mp4"
       ],
       "logo": "",
       "contentLanguage": [

@@ -25,6 +25,7 @@ Nuvio uygulaması için Türkçe içerik eklentileri.
 | **HDFilmDelisi** | hdfilmdelisi1.com | Film, dizi, anime | m3u8 |
 | **JetFilmIzle** | jetfilmizle2.biz | Film, dizi, anime | m3u8 |
 | **Filmmodu** | filmmodu.cafe | Film, dizi, anime | m3u8 |
+| **Anizium** | anizium.co | Anime, dizi, film | MP4 |
 | **PowerSinema** | m3u listesi | Film, dizi | m3u8 |
 
 ## Yasal Uyarı
