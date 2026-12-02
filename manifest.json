@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe) ve Anizium (anizium.co) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -203,8 +203,8 @@
     {
       "id": "anizium",
       "name": "Anizium",
-      "description": "Anizium (anizium.co) uzerinden Turkce dublajli ve altyazili anime, dizi ve film akislari. Klaus API (api.anizium.de/co) aramasi Cf-Control XOR token ile acilir; eslesme arama kayitlarindaki tmdb_id uzerinden yapilir (ad benzerligi + yil kapisi yedek). Kaynak Anizium CDN aynalarindan (f/a/k/r/x/u.aniziumserver.sbs/.site) dogrudan MP4 olarak cozulur (1080p/720p/480p); ses gruplari detay kaydindan okunur ve ayri akislar olarak sunulur: trdub (Turkce dublaj), original (Japonca), endub (Ingilizce). u. aynalari eksik dosyada 200+JSON dondurdugu icin ayna yanitlari content-type + sihirli bayt dogrulamasiyla eleme yapar (u. aynasinda Solo Leveling gibi basliklar bulunur). CDN isteklerinde Referer: https://anizium.co/ zorunludur. API kaynak ve altyazi ucu premium gerektirdigi icin misafir isteklerinde dogrudan CDN yolu kullanilir.",
-      "version": "1.1.0",
+      "description": "Anizium (anizium.co) uzerinden Turkce dublajli ve altyazili anime, dizi ve film akislari. Klaus API (api.anizium.de/online/co) aramasi Cf-Control XOR token ile acilir; eslesme ad skoru + apiDetail tmdb_id dogrulamasi ile yapilir (ad benzerligi yedek). Kaynaklar /anime/source?admin=true ile resmi API'den alinir: trdub/original/endub x 480-2160p MP4 + tr/en WebVTT altyazilar. API oturum istemezse CDN aynalari (f/a/k/r/x/u.aniziumserver.sbs/.site) dogrudan taranir (1080p/720p/480p); ayna yanitlari content-type + sihirli bayt dogrulamasiyla elenir, CDN isteklerinde Referer: https://anizium.co/ zorunludur. Altyazi URL'leri CF engelli x.anizium.co yerine x.anizium.de hostuyla verilir.",
+      "version": "1.2.0",
       "author": "Anizium Scraper",
       "supportedTypes": [
         "movie",
