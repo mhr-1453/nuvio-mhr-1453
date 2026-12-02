@@ -1,8 +1,8 @@
 // ==========================================================================================
 // Anizium Scraper for Nuvio Local Scrapers
 // ------------------------------------------------------------------------------------------
-// Kaynak: anizium-scraper.js (tek dosya Node scraper) Nuvio saglayici bicimine
-// cevirilmistir (ES5 + Promise zinciri, Hermes uyumlu).
+// Kaynak: anizium-scraper-1.js (tek dosya Node scraper, v2) Nuvio saglayici
+// bicimine cevirilmistir (ES5 + Promise zinciri, Hermes uyumlu).
 //
 // Site  : anizium.co (TR dublaj / 4K anime ve film platformu, Laravel/Blade SPA)
 // API   : api.anizium.de + api.anizium.co (Cloudflare WAF, host yedeklemesi)
@@ -20,13 +20,24 @@
 //   3) /anime/source?id=...&server=1  -> resmi kaynak listesi (PREMIUM gerekir;
 //      misafir istek 401 "Premium" dondurur) + subtitles[].link (WebVTT)
 //   4) Misafir yedegi — CDN yolu dogrudan kurulur (TMDB id uzerinden):
-//        dizi/anime : /{tmdbId}/{S}/{E}/{q}p.original.mp4   (server=1 MP4)
-//        film       : /{tmdbId}/{q}p.original.mp4
-//      Aynalar  : f/a/k/r/x . aniziumserver.sbs/.site (baslik basina degisir;
-//      HEAD 200/206 donen ilk ayna kullanilir). CDN "Referer: https://anizium.co/"
+//        dizi/anime : /{tmdbId}/{S}/{E}/{q}p.<ses>.mp4   (server=1 MP4)
+//        film       : /{tmdbId}/{q}p.<ses>.mp4
+//      SES GRUPLARI: <ses> = trdub (Turkce dublaj) | endub (Ingilizce dublaj)
+//      | original (Japonca). Detay kaydinin soundGroups + season.episodes.sounds
+//      alanlarindaki gruplar taranir; bilgi yoksa .original denenir.
+//      Aynalar  : f/a/k/r/x/u . aniziumserver.sbs/.site (baslik basina degisir;
+//      tmdb basina calisan ayna onbellegi tutulur). CDN "Referer: https://anizium.co/"
 //      ZORUNLUDUR; referersiz istek 403.
-//      Kaliteler: 1080p / 720p / 480p (.original ses) dogrulanmistir.
-//   5) Sitelerin kendi HLS yolu (server=2, master.m3u8) segmentleri (.png) tum
+//      Kaliteler: 1080p / 720p / 480p (4k/360p aynalarda 404).
+//   5) MEDYA DOGRULAMA: u. aynalari EKSIK dosyada HTTP 200 + JSON govde
+//      dondurur -> sadece status'a bakmak yanlis pozitif verir. Bu yuzden
+//      verifyMediaUrl(): content-type JSON reddi + content-length < 1024 reddi
+//      + ilk 16 bayt (Range) sihirli bayt kontrolu (ftyp / #EXTM3U / 0x47).
+//   6) ALTYAZI: premium API (/anime/source -> subtitles[]) misafirde kapalidir;
+//      yedek olarak x.anizium.de/.co /api/subtitle/get/file.vtt ucu
+//      id + name (dizi: s<S>_b<E>_<n>, film: <id>_<n>) deseniyle denenir ve
+//      govdede WEBVTT olan ilk URL altyazi olarak eklenir.
+//   7) Sitelerin kendi HLS yolu (server=2, master.m3u8) segmentleri (.png) tum
 //      aynalarda 404 dondugu icin KULLANILMAZ; oynatilabilir kaynak server=1 MP4.
 //
 // ESLESME
@@ -58,8 +69,8 @@ var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
 var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 var CINEMETA_URL = 'https://v3-cinemeta.strem.io/meta/';
 
-// CDN aynalari: f/a/k/r/x . aniziumserver.sbs/.site (u. hostu dosya sunmaz)
-var CDN_MIRROR_PREFIXES = ['f', 'a', 'k', 'r', 'x'];
+// CDN aynalari: f/a/k/r/x/u . aniziumserver.sbs/.site (baslik basina degisir)
+var CDN_MIRROR_PREFIXES = ['f', 'a', 'k', 'r', 'x', 'u'];
 var CDN_MIRROR_DOMAINS = ['aniziumserver.sbs', 'aniziumserver.site'];
 var CDN_MIRRORS = [];
 for (var _d = 0; _d < CDN_MIRROR_DOMAINS.length; _d++) {
@@ -68,16 +79,27 @@ for (var _d = 0; _d < CDN_MIRROR_DOMAINS.length; _d++) {
   }
 }
 
-// Oynatilabilir kaliteler (.original ses; 4k/360p aynalarda 404)
+// Oynatilabilir kaliteler (4k/360p aynalarda 404)
 var CDN_QUALITIES = ['1080p', '720p', '480p'];
-var CDN_SOUND = 'original';
+
+// Ses gruplari (CDN dosya soneki) + kullanici etiketleri; tarama onceligi:
+// Turkce dublaj > orijinal > Ingilizce dublaj
+var CDN_SOUNDS = ['trdub', 'original', 'endub'];
+var SOUND_LABELS = {
+  'trdub': 'Turkce Dublaj',
+  'endub': 'Ingilizce Dublaj',
+  'original': 'Orijinal',
+};
+
+// Altyazi yedek ucu (premium API kapaliyken)
+var SUB_PROBE_HOSTS = ['https://x.anizium.de', 'https://x.anizium.co'];
 
 var DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 var _apiHostIndex = 0;      // aktif API hostu (basarili host hatirlanir)
-var _lastGoodMirror = 0;    // son basarili CDN aynasi (tarama buradan baslar)
+var _mirrorCache = {};      // tmdbId -> calisan ayna hostlari (tarama buradan baslar)
 var _lastApiAt = 0;         // API throttle
-var _lastProbeAt = 0;       // CDN HEAD throttle
+var _lastProbeAt = 0;       // CDN dogrulama throttle
 
 // ==========================================================================================
 // 0) Cf-Control uretimi (XOR + hex; Buffer yok — charCode uzerinden)
@@ -246,8 +268,52 @@ function apiDetail(id) {
       tmdbId: d.tmdb_id !== undefined && d.tmdb_id !== null ? String(d.tmdb_id) : null,
       slug: d.sef || null,
       seasons: d.seasons && typeof d.seasons.length === 'number' ? d.seasons : [],
+      soundGroups: collectSoundGroupValues(d),
     };
   });
+}
+
+/** Detay kaydindan baslik seviyesi ses gruplarini toplar (trdub/endub/original). */
+function collectSoundGroupValues(d) {
+  var out = [];
+  var groups = (d && d.soundGroups) || [];
+  for (var i = 0; i < groups.length; i++) {
+    var g = groups[i];
+    var v = g ? (g.value || g.name || g.sound) : null;
+    v = v ? String(v) : null;
+    if (v && out.indexOf(v) === -1) out.push(v);
+  }
+  return out;
+}
+
+/** (sezon, bolum) icin episode.sounds degerlerini toplar. */
+function findEpisodeSounds(detail, season, episode) {
+  var out = [];
+  var seasons = detail.seasons || [];
+  for (var i = 0; i < seasons.length; i++) {
+    var s = seasons[i];
+    if (season !== null && season !== undefined && toInt(s && s.number) !== null && toInt(s.number) !== season) continue;
+    var eps = (s && s.episodes) || [];
+    for (var j = 0; j < eps.length; j++) {
+      var ep = eps[j];
+      if (episode !== null && episode !== undefined && toInt(ep && ep.number) !== null && toInt(ep.number) !== episode) continue;
+      var snd = (ep && ep.sounds) || [];
+      for (var k = 0; k < snd.length; k++) {
+        var v = String(snd[k] || '');
+        if (v && out.indexOf(v) === -1) out.push(v);
+      }
+    }
+  }
+  return out;
+}
+
+/** Sitede mevcut ses gruplarini CDN tarama onceligine gore dizer. */
+function orderSounds(available) {
+  var out = [];
+  for (var i = 0; i < CDN_SOUNDS.length; i++) {
+    if (!available || !available.length || available.indexOf(CDN_SOUNDS[i]) !== -1) out.push(CDN_SOUNDS[i]);
+  }
+  return out;
 }
 
 /** /anime/source — resmi kaynak listesi (misafirde 401 "Premium" doner). */
@@ -318,7 +384,7 @@ function collectSubtitles(payload) {
 }
 
 // ==========================================================================================
-// 3) CDN katmani: dogrudan yol kurulumu + ayna taramasi (HEAD 200/206)
+// 3) CDN katmani: dogrudan yol kurulumu + ayna taramasi (medya dogrulamali)
 // ==========================================================================================
 
 function buildCdnPath(tmdbId, isMovie, season, episode, quality, sound) {
@@ -330,46 +396,127 @@ function buildCdnPath(tmdbId, isMovie, season, episode, quality, sound) {
   return '/' + parts.join('/');
 }
 
-/** Aynalari sirayla dener (son basarili aynadan baslar); ilk 200/206 doner. */
-function scanMirrors(cdnPath, startIdx) {
-  var i = typeof startIdx === 'number' ? startIdx : _lastGoodMirror;
-  if (i >= CDN_MIRRORS.length) return Promise.resolve(null);
-  var url = 'https://' + CDN_MIRRORS[i] + cdnPath;
+/**
+ * URL'in gercekten medya (MP4/HLS) sundugunu dogrular.
+ * ONEMLI: u.aniziumserver.* aynalari eksik dosyada HTTP 200 + JSON govde
+ * dondurur -> sadece status'a bakmak yanlis pozitif verir. Bu yuzden
+ * content-type + content-length + ilk 16 bayt (sihirli bayt) kontrolu yapilir.
+ */
+function verifyMediaUrl(url, attempt) {
+  var tryN = attempt || 0;
   return probeThrottle().then(function () {
     return fetch(url, { method: 'HEAD', headers: playerHeaders() }).then(function (res) {
-      return res.status;
+      return {
+        status: res.status,
+        ctype: res.headers.get('content-type') || '',
+        clen: res.headers.get('content-length') || '',
+      };
     });
-  }).then(function (status) {
-    if (status === 200 || status === 206) {
-      if (i !== _lastGoodMirror) {
-        _lastGoodMirror = i;
-        console.log('[Anizium] aktif ayna: ' + CDN_MIRRORS[i]);
-      }
-      return { host: CDN_MIRRORS[i], url: url, status: status };
+  }).then(function (h) {
+    if ((h.status === 429 || h.status >= 500) && tryN < 1) {
+      return sleep(1500).then(function () { return verifyMediaUrl(url, tryN + 1); });
     }
-    return scanMirrors(cdnPath, i + 1);
-  }).catch(function () {
-    return scanMirrors(cdnPath, i + 1);
+    if (h.status !== 200 && h.status !== 206) {
+      return { ok: false, status: h.status, reason: 'http-' + h.status };
+    }
+    var ctype = String(h.ctype || '').toLowerCase();
+    if (ctype.indexOf('json') !== -1) {
+      return { ok: false, status: h.status, reason: 'json-not-found' };
+    }
+    var len = parseInt(h.clen, 10);
+    if (len && len < 1024) {
+      return { ok: false, status: h.status, reason: 'too-small' };
+    }
+    // ilk 16 bayt (Range) — sihirli bayt kontrolu; Buffer yok, metin uzerinden
+    var hdrs = playerHeaders();
+    hdrs['Range'] = 'bytes=0-15';
+    return fetch(url, { headers: hdrs }).then(function (res2) {
+      return res2.text().then(function (text) {
+        var head = String(text || '').substring(0, 32);
+        var ftypAt = head.indexOf('ftyp');
+        var isMp4 = ftypAt !== -1 && ftypAt <= 12;
+        var isHls = head.indexOf('#EXTM3U') === 0;
+        var isTs = text.charCodeAt(0) === 71; // 0x47 (MPEG-TS)
+        if (!isMp4 && !isHls && !isTs) {
+          // metin cozumlemesi baytlari bozduysa icerik turune guvenilir
+          if (ctype.indexOf('video') === -1 && ctype.indexOf('octet-stream') === -1 && ctype.indexOf('mpegurl') === -1) {
+            return { ok: false, status: res2.status, reason: 'not-media' };
+          }
+        }
+        return { ok: true, status: h.status };
+      });
+    }).catch(function () {
+      // Range GET ag hatasi: status + ctype kontrolunden gecti, kabul edilir
+      return { ok: true, status: h.status };
+    });
   });
 }
 
-/** Kaliteleri sira ile dener; bulunan her kalite icin bir akis uretir. */
-function resolveCdnStreams(tmdbId, isMovie, season, episode, logPrefix, onProgress) {
+/** tmdb basina calisan ayna onbellegi: tarama oncelikli hostlardan baslar. */
+function mirrorOrder(tmdbId) {
+  var cached = _mirrorCache[String(tmdbId || '-')] || [];
+  var out = cached.slice();
+  for (var i = 0; i < CDN_MIRRORS.length; i++) {
+    if (out.indexOf(CDN_MIRRORS[i]) === -1) out.push(CDN_MIRRORS[i]);
+  }
+  return out;
+}
+
+function rememberMirror(tmdbId, host) {
+  var key = String(tmdbId || '-');
+  var list = _mirrorCache[key] || [];
+  if (list.indexOf(host) === -1) list.unshift(host);
+  if (list.length > 4) list.length = 4;
+  _mirrorCache[key] = list;
+}
+
+/** Aynalari dogrulamali dener; ilk GERCEK medya donduren hostu secer. */
+function scanMirrors(cdnPath, hosts, idx) {
+  var i = idx || 0;
+  if (!hosts || i >= hosts.length) return Promise.resolve(null);
+  var url = 'https://' + hosts[i] + cdnPath;
+  return verifyMediaUrl(url).then(function (chk) {
+    if (chk && chk.ok) {
+      return { host: hosts[i], url: url, status: chk.status };
+    }
+    return scanMirrors(cdnPath, hosts, i + 1);
+  }).catch(function () {
+    return scanMirrors(cdnPath, hosts, i + 1);
+  });
+}
+
+/**
+ * Ses gruplari x kaliteleri sira ile denenir; bulunan her kombinasyon icin
+ * bir akis uretilir (en fazla 6 akis). Ses grubu dosya soneki:
+ * trdub (Turkce) / endub (Ingilizce) / original (Japonca).
+ */
+function resolveCdnStreams(tmdbId, isMovie, season, episode, logPrefix, sounds) {
+  var soundList = (sounds && sounds.length) ? sounds : ['original'];
   var results = [];
+  var hosts = mirrorOrder(tmdbId);
+  var si = 0;
   var qi = 0;
-  function tryQuality() {
-    if (qi >= CDN_QUALITIES.length) return Promise.resolve(results);
+  function next() {
+    if (results.length >= 6 || si >= soundList.length) return Promise.resolve(results);
+    var sound = soundList[si];
     var q = CDN_QUALITIES[qi++];
-    var path = buildCdnPath(tmdbId, isMovie, season, episode, q, CDN_SOUND);
-    return scanMirrors(path).then(function (hit) {
+    if (qi > CDN_QUALITIES.length) {
+      qi = 0;
+      si++;
+      return next();
+    }
+    var path = buildCdnPath(tmdbId, isMovie, season, episode, q, sound);
+    return scanMirrors(path, hosts).then(function (hit) {
       if (hit) {
-        console.log(logPrefix + ' CDN bulundu { kalite: ' + q + ', ayna: ' + hit.host + ', HTTP: ' + hit.status + ' }');
-        results.push({ quality: q, url: hit.url, host: hit.host });
+        rememberMirror(tmdbId, hit.host);
+        hosts = mirrorOrder(tmdbId);
+        console.log(logPrefix + ' CDN bulundu { kalite: ' + q + ', ses: ' + sound + ', ayna: ' + hit.host + ', HTTP: ' + hit.status + ' }');
+        results.push({ quality: q, sound: sound, url: hit.url, host: hit.host });
       }
-      return tryQuality();
+      return next();
     });
   }
-  return tryQuality();
+  return next();
 }
 
 // ==========================================================================================
@@ -626,6 +773,12 @@ function makeStream(nameSuffix, url, quality, subtitles, title) {
   };
 }
 
+/** Ses grubunu akis adina cevirir (orijinal haric etiketlenir). */
+function soundSuffix(sound) {
+  var s = String(sound || 'original');
+  return s === 'original' ? '' : ' | ' + (SOUND_LABELS[s] || s);
+}
+
 function normalizeQualityLabel(q) {
   if (q === null || q === undefined || q === '') return 'auto';
   var s = String(q).toLowerCase();
@@ -652,9 +805,50 @@ function linksToStreams(links, subtitles, title) {
 }
 
 /**
+ * Altyazi yedegi: premium API misafirde kapali oldugu icin x-host VTT ucu
+ * name desenleriyle denenir (dizi: s<S>_b<E>_<n>, film: <id>_<n>); govdede
+ * WEBVTT olan ilk URL doner (tek altyazi yeterli, arama hizli bitmeli).
+ */
+function probeSubtitleUrl(detailId, isMovie, season, episode) {
+  var names = [];
+  var i;
+  if (isMovie) {
+    for (i = 1; i <= 4; i++) names.push({ name: detailId + '_' + i, withSe: false });
+  } else {
+    for (i = 1; i <= 4; i++) names.push({ name: 's' + season + '_b' + episode + '_' + i, withSe: true });
+  }
+  var hi = 0;
+  var ni = 0;
+  function next() {
+    if (hi >= SUB_PROBE_HOSTS.length) return Promise.resolve(null);
+    if (ni >= names.length) { hi++; ni = 0; return next(); }
+    var cand = names[ni++];
+    var qs = 'id=' + encodeURIComponent(String(detailId)) + '&name=' + encodeURIComponent(cand.name);
+    if (cand.withSe) qs += '&season=' + encodeURIComponent(String(season)) + '&episode=' + encodeURIComponent(String(episode));
+    var url = SUB_PROBE_HOSTS[hi] + '/api/subtitle/get/file.vtt?' + qs;
+    return probeThrottle().then(function () {
+      return fetch(url, { headers: playerHeaders() }).then(function (res) {
+        if (res.status !== 200) return null;
+        return res.text().then(function (text) {
+          if (text && text.indexOf('WEBVTT') !== -1) return { url: url };
+          return null;
+        });
+      });
+    }).then(function (hit) {
+      if (hit) return hit;
+      return sleep(100).then(next);
+    }).catch(function () {
+      return next();
+    });
+  }
+  return next();
+}
+
+/**
  * Tum akis cozumlemesi:
  * 1) /anime/source (misafirde 401 premium) -> link + altyazi
- * 2) yedek: CDN yolu (tmdb_id) + ayna taramasi (1080p/720p/480p .original MP4)
+ * 2) yedek: CDN yolu (tmdb_id) + ses gruplari x kaliteler + ayna taramasi
+ *    (trdub/endub/original MP4 1080p/720p/480p) + x-host altyazi probu
  */
 function resolveAllStreams(detail, meta, isMovie, season, episode, title, logPrefix) {
   var subs = [];
@@ -678,19 +872,38 @@ function resolveAllStreams(detail, meta, isMovie, season, episode, title, logPre
     var streams = linksToStreams(links, subs, title);
     if (streams.length) return streams;
 
-    // CDN yedegi: tmdb_id uzerinden dogrudan MP4 yolu
+    // CDN yedegi: tmdb_id uzerinden dogrudan MP4 yolu (ses gruplari dahil)
     var tmdbId = detail.tmdbId || (meta && meta.tmdbId) || null;
     if (!tmdbId) {
       throw new Error('CDN yolu icin tmdb_id bulunamadi ve API kaynak bos');
     }
-    console.log(logPrefix + ' CDN yedegi: tmdb ' + tmdbId + (isMovie ? ' (film)' : ' S' + season + 'E' + episode));
-    return resolveCdnStreams(tmdbId, isMovie, isMovie ? null : season, isMovie ? null : episode, logPrefix)
+    var available = [];
+    var gi;
+    for (gi = 0; gi < (detail.soundGroups || []).length; gi++) {
+      if (available.indexOf(detail.soundGroups[gi]) === -1) available.push(detail.soundGroups[gi]);
+    }
+    var epSounds = isMovie ? [] : findEpisodeSounds(detail, season, episode);
+    for (gi = 0; gi < epSounds.length; gi++) {
+      if (available.indexOf(epSounds[gi]) === -1) available.push(epSounds[gi]);
+    }
+    var sounds = orderSounds(available);
+    if (!sounds.length) sounds = ['original'];
+    console.log(logPrefix + ' CDN yedegi: tmdb ' + tmdbId + (isMovie ? ' (film)' : ' S' + season + 'E' + episode) + ', ses gruplari: ' + sounds.join(','));
+    return resolveCdnStreams(tmdbId, isMovie, isMovie ? null : season, isMovie ? null : episode, logPrefix, sounds)
       .then(function (hits) {
         var out = [];
         for (var i = 0; i < hits.length; i++) {
-          out.push(makeStream('MP4 | ' + hits[i].quality, hits[i].url, hits[i].quality, subs, title));
+          out.push(makeStream('MP4 | ' + hits[i].quality + soundSuffix(hits[i].sound), hits[i].url, hits[i].quality, subs, title));
         }
-        return out;
+        // altyazi yedegi: x-host VTT probu (premium API kapaliysa)
+        return probeSubtitleUrl(detail.id, isMovie, season, episode).then(function (sub) {
+          if (sub) {
+            console.log(logPrefix + ' altyazi bulundu (x-host VTT): ' + sub.url);
+            var s = { url: sub.url, lang: 'tr', label: 'Altyazi' };
+            for (var k = 0; k < out.length; k++) out[k].subtitles.push(s);
+          }
+          return out;
+        });
       });
   });
 }
