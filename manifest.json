@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.16.0",
+  "version": "1.16.1",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click) ve CizgiVeDizi (cizgivedizi.net) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -228,8 +228,8 @@
     {
       "id": "cizgivedizi",
       "name": "CizgiVeDizi",
-      "description": "CizgiVeDizi (cizgivedizi.net) uzerinden Turkce cizgi film, dizi, anime ve film akislari. video_sources.php kaynaklarindaki merkezi cvd-player oynaticisinin bridge anahtari video.cizgivedizi.net/yetki.php uzerinden opak video yoluna (204 + X-CVD-Video-URL) cozulur; dogrudan MP4 akisi Cookie + Referer ile oynatilir. Arama JSON ucu WAF'ta ise /arsiv katalogu yedegi kullanilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
-      "version": "1.0.0",
+      "description": "CizgiVeDizi (cizgivedizi.net) uzerinden Turkce cizgi film, dizi, anime ve film akislari. video_sources.php kaynaklarindaki merkezi cvd-player oynaticisinin bridge anahtari video.cizgivedizi.net/yetki.php uzerinden opak video yoluna (204 + X-CVD-Video-URL) cozulur; dogrudan MP4 akisi Cookie + Referer ile oynatilir. Arama JSON ucu WAF'ta ise /arsiv katalogu yedegi kullanilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur. v1.0.1: video isteklerinde sec-fetch/sec-ch-ua tarayici basliklari + yetki.php cookie kavanozu eklendi (Cloudflare 403 duzeltmesi).",
+      "version": "1.0.1",
       "author": "CizgiVeDizi Scraper",
       "supportedTypes": [
         "movie",
