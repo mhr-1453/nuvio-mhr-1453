@@ -182,10 +182,45 @@ function throttle() {
 function baseHeaders(referer, accept) {
   return {
     'User-Agent': USER_AGENT,
-    'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8',
+    'Cache-Control': 'no-cache',
+    'Pragma': 'no-cache',
+    'sec-ch-ua': '"Chromium";v="126", "Not-A.Brand";v="24"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
     'Referer': referer || BASE + '/',
   };
+}
+
+/**
+ * Ana site cookie kavanozu: Imunify360/oturum Set-Cookie'leri saklanir ve
+ * sonraki cizgivedizi.net isteklerinde geri gonderilir (yetki.php sonrasi
+ * video istegindeki cvd_video_sid gibi).
+ */
+var _siteCookie = null;
+
+function mergeCookies(existing, incoming) {
+  if (!incoming) return existing || null;
+  var map = {};
+  var i, one, eq;
+  var cur = String(existing || '').split(';');
+  for (i = 0; i < cur.length; i++) {
+    one = cur[i].trim();
+    eq = one.indexOf('=');
+    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
+  }
+  var add = String(incoming).split(/,(?=[^;]+?=)/);
+  for (i = 0; i < add.length; i++) {
+    one = add[i].split(';')[0].trim();
+    eq = one.indexOf('=');
+    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
+  }
+  var out = [];
+  for (var k in map) {
+    if (Object.prototype.hasOwnProperty.call(map, k)) out.push(k + '=' + map[k]);
+  }
+  return out.length ? out.join('; ') : (existing || null);
 }
 
 /**
@@ -225,11 +260,19 @@ function siteGet(url, options, attemptNo) {
   var opts = options || {};
   var n = attemptNo || 0;
   return throttle().then(function () {
+    var reqHeaders = Object.assign(baseHeaders(opts.referer, opts.accept), opts.extraHeaders || {});
+    // Ana site isteklerinde saklanan cookie'leri geri gonder
+    if (String(url).indexOf(BASE) === 0 && _siteCookie) reqHeaders['Cookie'] = _siteCookie;
     return fetch(url, {
       method: opts.method || 'GET',
-      headers: Object.assign(baseHeaders(opts.referer, opts.accept), opts.extraHeaders || {}),
+      headers: reqHeaders,
       body: opts.body,
     }).then(function (res) {
+      // Ana site Set-Cookie'lerini kavanoza al
+      if (String(url).indexOf(BASE) === 0) {
+        var got = cookieFromHeaders(res.headers);
+        if (got) _siteCookie = mergeCookies(_siteCookie, got);
+      }
       return res.text().then(function (body) {
         return {
           status: res.status,
@@ -240,9 +283,9 @@ function siteGet(url, options, attemptNo) {
       });
     });
   }).then(function (r) {
-    // WAF arasayfasi: bekle ve yeniden dene
-    if (r.status === 200 && isChallenge(r.body) && n < 3) {
-      console.log('[CizgiVeDizi] arasayfa (challenge), tekrar deneme ' + (n + 1) + ': ' + url);
+    // WAF arasayfasi (200) VEYA Imunify360 403 engeli: bekle ve yeniden dene
+    if (n < 3 && (isChallenge(r.body) || (r.status === 403 && String(url).indexOf(BASE) === 0))) {
+      console.log('[CizgiVeDizi] WAF/403 (HTTP ' + r.status + '), tekrar deneme ' + (n + 1) + ': ' + url);
       return sleep(4000 + n * 4000).then(function () { return siteGet(url, opts, n + 1); });
     }
     return r;
@@ -750,10 +793,20 @@ function sourcesToStreams(siteId, b, sources, mediaTitle, logPrefix) {
     if (idx >= sources.length || streams.length >= 3) return Promise.resolve(streams);
     var s = sources[idx++];
     return resolveSource(siteId, b, s, logPrefix).then(function (res) {
+      // Video istegi basliklari — scraper'in browserHeaders + sec-fetch(video)
+      // setinin birebir kopyasi; eksik basliklarda Cloudflare 403 donuyor.
       var headers = {
         'User-Agent': USER_AGENT,
-        'Referer': BASE + '/',
         'Accept': '*/*',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8',
+        'Accept-Encoding': 'identity',
+        'Referer': BASE + '/',
+        'sec-fetch-dest': 'video',
+        'sec-fetch-mode': 'no-cors',
+        'sec-fetch-site': 'same-site',
+        'sec-ch-ua': '"Chromium";v="126", "Not-A.Brand";v="24"',
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Windows"',
       };
       if (res.cookie) headers['Cookie'] = res.cookie;
       var srcLabel = res.channel ? res.channel : ('Kaynak ' + s.index);
