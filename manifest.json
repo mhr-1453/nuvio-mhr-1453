@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.16.1",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click) ve CizgiVeDizi (cizgivedizi.net) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.17.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net) ve Dizi89 (dizi89.life) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -240,6 +240,31 @@
       "enabled": true,
       "formats": [
         "mp4"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "en"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "dizi89",
+      "name": "Dizi89",
+      "description": "Dizi89 (dizi89.life) uzerinden Turkce altyazili ve dublajli yabanci dizi, anime ve film akislari. Icerik sayfasindaki iframe ile verilen UxPlayer embed'i obfuscated (atob + CryptoJS AES, OpenSSL Salted) oynatici config'i tasir; provider icerisinde gomulu saf ES5 crypto (MD5 + EVP_BytesToKey + AES-256-CBC, vm kullanilmaz) ile cozulur ve cdn-host uzerindeki master.m3u8 HLS akisi bulunur (720p/1080p, turkish/english ses ve turkce/ingilizce altyazi rendisyonlari master icinde gomulu). Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "version": "1.0.0",
+      "author": "Dizi89 Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/dizi89.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
       ],
       "logo": "",
       "contentLanguage": [
