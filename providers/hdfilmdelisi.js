@@ -19,6 +19,13 @@
 //   Segmentler CDN'de .jpg/.gif uzantisiyla maskelenir (icerik MPEG-TS); altyazilar
 //   master playlist'te #EXT-X-MEDIA TYPE=SUBTITLES (/vtt/<videoId>/sub_tr.gif) olarak gelir.
 //
+// v1.0.1 (2026-12-05): /api/search ucu nginx tarafindan 403 ile kapatildi (tum
+//   yontemlerde ayni). Arama icin sitemap yedegi eklendi: sitemap.xml indeksi ->
+//   /sitemap/films/* + /sitemap/series/* kataloglari (bellekte tutulur) -> slug
+//   puanlama (birebir / icerme / dice benzerligi) -> en iyi 5 adayin detay sayfasi
+//   cekilip JSON-LD (name + alternateName + datePublished) ile dogrulanir. Boylece
+//   yil kapisi ve ad eslesme kurallari sitemap yolunda da gecerli kalir.
+//
 // NUVIO SOZLESMESI: module.exports = { getStreams }
 //   getStreams(id, mediaType, season, episode) -> Promise<[{name,title,url,quality,size,headers,subtitles}]>
 //
@@ -535,6 +542,35 @@ function fetchTmdbMeta(id, mediaType) {
   });
 }
 
+/** IMDB id'yi TMDB /find uzerinden Turkce adla cozer (slug eslesmesi icin kritik). */
+function fetchTmdbFind(id, mediaType) {
+  var type = mediaType === 'movie' ? 'movie' : 'tv';
+  var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(String(id)) + '?api_key=' + TMDB_API_KEY + '&language=tr-TR&external_source=imdb_id';
+  return siteGet(url, { accept: 'application/json' }).then(function (r) {
+    if (r.status !== 200) return null;
+    try {
+      var j = JSON.parse(r.body);
+      var bucket = (j.movie_results && j.movie_results.length) ? j.movie_results
+        : ((j.tv_results && j.tv_results.length) ? j.tv_results : null);
+      if (!bucket) return null;
+      var it = bucket[0];
+      var names = [it.name || it.title];
+      if (it.original_name) names.push(it.original_name);
+      if (it.original_title) names.push(it.original_title);
+      var date = it.first_air_date || it.release_date || '';
+      return {
+        names: names,
+        year: parseInt(String(date).substring(0, 4), 10) || null,
+        type: type,
+      };
+    } catch (e) {
+      return null;
+    }
+  }).catch(function () {
+    return null;
+  });
+}
+
 function fetchCinemetaMeta(id, mediaType) {
   var types = mediaType === 'movie' ? ['movie', 'series'] : ['series', 'movie'];
   var idx = 0;
@@ -597,6 +633,162 @@ function searchSite(query) {
   });
 }
 
+// --- v1.0.1: sitemap katalog arama yedegi (/api/search kapatildiginda) -------------------
+
+var _catalogPromise = null;
+
+/**
+ * Film/dizi slug katalogunu sitemap'ten yukler ve modul seviyesinde cache'ler.
+ * sitemap.xml indeksindeki /sitemap/films/* ve /sitemap/series/* sayfalari okunur;
+ * indeks okunamazsa dogrudan /1 sayfalari denenir.
+ */
+function loadCatalog() {
+  if (_catalogPromise) return _catalogPromise;
+  _catalogPromise = siteGet(BASE_URL + '/sitemap.xml', { accept: 'application/xml,text/xml,*/*' }).then(function (r) {
+    var locs = [];
+    if (r.status === 200) {
+      var re = new RegExp('<loc>([^<]*sitemap/(?:films|series)/[0-9]+)</loc>', 'gi');
+      var m;
+      while ((m = re.exec(r.body)) !== null) locs.push(m[1]);
+    }
+    if (!locs.length) {
+      locs = [BASE_URL + '/sitemap/films/1', BASE_URL + '/sitemap/series/1'];
+    }
+    var tasks = [];
+    for (var i = 0; i < locs.length; i++) {
+      tasks.push(siteGet(locs[i], { accept: 'application/xml,text/xml,*/*' }));
+    }
+    return Promise.all(tasks).then(function (results) {
+      var catalog = { film: [], series: [] };
+      for (var k = 0; k < results.length; k++) {
+        if (results[k].status !== 200) continue;
+        var kind = locs[k].indexOf('/films/') !== -1 ? 'film' : 'series';
+        var cre = new RegExp('<loc>https?://[^<]*?/(film|dizi)/([a-z0-9-]+)</loc>', 'gi');
+        var cm;
+        while ((cm = cre.exec(results[k].body)) !== null) {
+          var bucket = (cm[1] === 'film') ? catalog.film : catalog.series;
+          if (bucket.indexOf(cm[2]) === -1) bucket.push(cm[2]);
+        }
+      }
+      console.log('[HDFilmDelisi][sitemap] katalog yuklendi: film=' + catalog.film.length + ' dizi=' + catalog.series.length);
+      return catalog;
+    });
+  }).catch(function () {
+    _catalogPromise = null; // sonraki cagride yeniden dene
+    return { film: [], series: [] };
+  });
+  return _catalogPromise;
+}
+
+/** Slug'i aday adlara karsi puanlar: birebir 100, icerme 80-85, dice >= 60 -> sim*0.9. */
+function scoreSlug(slug, names) {
+  var slugNorm = normalizeForCompare(String(slug || '').replace(/-/g, ' '));
+  if (!slugNorm) return 0;
+  var best = 0;
+  for (var i = 0; i < names.length; i++) {
+    if (!names[i]) continue;
+    var nb = normalizeForCompare(names[i]);
+    if (!nb) continue;
+    if (slugNorm === nb) return 100;
+    var s = 0;
+    if (nb.length >= 6 && slugNorm.indexOf(nb) !== -1) s = 85;
+    else if (slugNorm.length >= 6 && nb.indexOf(slugNorm) !== -1) s = 80;
+    else {
+      var sim = diceSimilarity(slugNorm, nb);
+      if (sim >= 60) s = Math.round(sim * 0.9);
+    }
+    if (s > best) best = s;
+  }
+  return best;
+}
+
+/** HTML'deki JSON-LD blogunu bulur (name + tarih alanı iceren ilk kayit).
+ * Not: script etiketinde id oncelikli olabilir (<script id="jsonld-movie" type=...>),
+ * bu yuzden type attribute'unun sirasina bagli olmadan 'application/ld+json' aranir. */
+function extractJsonLd(html) {
+  var needle = 'application/ld+json';
+  var i = 0;
+  while (true) {
+    i = html.indexOf(needle, i);
+    if (i === -1) return null;
+    var open = html.indexOf('{', i);
+    if (open === -1) return null;
+    var close = matchBrace(html, open);
+    if (close === -1) return null;
+    var j = jsonLooseParse(html.substring(open, close + 1));
+    i = close;
+    if (j && j.name && (j.datePublished || j.releaseDate || j.startDate)) return j;
+  }
+}
+
+/** Aday slugi detay sayfasindan dogrular (JSON-LD ad + yil). Eslesme karti veya null. */
+function verifySitemapCandidate(kind, slug) {
+  var url = (kind === 'film' ? BASE_URL + '/film/' : BASE_URL + '/dizi/') + slug;
+  return getPage(url, { referer: BASE_URL + '/' }).then(function (html) {
+    var ld = extractJsonLd(html);
+    if (!ld || !ld.name) return null;
+    return {
+      slug: slug,
+      title: ld.name,
+      originalTitle: ld.alternateName || null,
+      year: ld.datePublished ? toInt(ld.datePublished) : null,
+      rating: null,
+      kind: kind,
+      filmUrl: BASE_URL + '/film/' + slug,
+      seriesUrl: BASE_URL + '/dizi/' + slug,
+    };
+  }).catch(function () {
+    return null;
+  });
+}
+
+/**
+ * Sitemap katalog aramasi: slug puanlama + en iyi 5 adayin sayfa dogrulamasi.
+ * Donus pickBestItem'a uyumlu kart listesi (yil kapisi burada uygulanmaz;
+ * dogrulamada gercek yil geldigi icin cagrı tarafinda pickBestItem uygular).
+ */
+function searchSitemap(names, wantType) {
+  return loadCatalog().then(function (catalog) {
+    var pools = [];
+    if (wantType === 'movie') {
+      pools.push({ kind: 'film', list: catalog.film });
+    } else {
+      pools.push({ kind: 'series', list: catalog.series });
+      pools.push({ kind: 'film', list: catalog.film });
+    }
+    var scored = [];
+    for (var p = 0; p < pools.length; p++) {
+      for (var i = 0; i < pools[p].list.length; i++) {
+        var sc = scoreSlug(pools[p].list[i], names);
+        if (sc >= 60) scored.push({ slug: pools[p].list[i], kind: pools[p].kind, score: sc });
+      }
+    }
+    scored.sort(function (a, b) { return b.score - a.score; });
+    var seen = {};
+    var top = [];
+    for (var s = 0; s < scored.length && top.length < 5; s++) {
+      var key = scored[s].kind + ':' + scored[s].slug;
+      if (seen[key]) continue;
+      seen[key] = true;
+      top.push(scored[s]);
+    }
+    console.log('[HDFilmDelisi][sitemap] puanlanan aday: ' + scored.length + ', dogrulanacak: ' + top.length);
+    var tasks = [];
+    for (var t = 0; t < top.length; t++) {
+      (function (cand) {
+        tasks.push(verifySitemapCandidate(cand.kind, cand.slug));
+      })(top[t]);
+    }
+    return Promise.all(tasks).then(function (items) {
+      var valid = [];
+      for (var v = 0; v < items.length; v++) {
+        if (items[v]) valid.push(items[v]);
+      }
+      return valid;
+    });
+  });
+}
+
 /** Iki normalize edilmis adin ortak baslangic uzunlugu. */
 function commonPrefixLen(a, b) {
   var n = Math.min(a.length, b.length);
@@ -655,8 +847,25 @@ function pickBestItem(items, names, year, wantType) {
 /** TMDB/IMDB kimligini HDFilmDelisi kartina cevirir (arama + benzerlik + yil). */
 function resolveSiteCard(id, mediaType) {
   var isImdb = typeof id === 'string' && String(id).indexOf('tt') === 0;
+  var wantTypeHint = mediaType === 'movie' ? 'movie' : 'tv';
+  // IMDB id: Cinemeta (Ingilizce ad) + TMDB find (Turkce ad) birlestirilir; site
+  // sluglari Turkce basliklardan turetildigi icin Turkce ad once gelir.
   var metaTask = isImdb
-    ? fetchCinemetaMeta(id, mediaType || 'tv')
+    ? fetchCinemetaMeta(id, mediaType || 'tv').then(function (meta) {
+        return fetchTmdbFind(id, wantTypeHint).then(function (tm) {
+          if (tm && tm.names.length) {
+            var merged = tm.names.slice();
+            for (var i = 0; i < meta.names.length; i++) {
+              if (meta.names[i] && merged.indexOf(meta.names[i]) === -1) merged.push(meta.names[i]);
+            }
+            meta.names = merged;
+            if (!meta.year && tm.year) meta.year = tm.year;
+          }
+          return meta;
+        }).catch(function () {
+          return meta;
+        });
+      })
     : fetchTmdbMeta(id, mediaType || 'tv');
 
   return metaTask.then(function (meta) {
@@ -670,7 +879,8 @@ function resolveSiteCard(id, mediaType) {
     var tryIndex = 0;
     function tryNext() {
       if (tryIndex >= names.length) {
-        return searchSite(names[0]).then(function (items) {
+        // Tum adlar tukendi: sitemap yedegini son sans olarak dene
+        return searchSitemap(names, wantType).then(function (items) {
           var fb = pickBestItem(items, names, meta.year, wantType);
           if (!fb) throw new Error('HDFilmDelisi uzerinde bulunamadi: ' + names.join(' / '));
           return fb;
@@ -680,7 +890,12 @@ function resolveSiteCard(id, mediaType) {
       return searchSite(query).then(function (items) {
         var match = pickBestItem(items, names, meta.year, wantType);
         if (match) return match;
-        return tryNext();
+        // API bos/engelli (403 vb.): sitemap katalog yedegi
+        return searchSitemap(names, wantType).then(function (sItems) {
+          var sMatch = pickBestItem(sItems, names, meta.year, wantType);
+          if (sMatch) return sMatch;
+          return tryNext();
+        });
       });
     }
     return tryNext();
