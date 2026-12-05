@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.22.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve Dizilla (dizilla.la) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.23.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net) ve Dizi89 (dizi89.life) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -104,8 +104,8 @@
     {
       "id": "hdfilmdelisi",
       "name": "HDFilmDelisi",
-      "description": "HDFilmDelisi (hdfilmdelisi1.com) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. Vixolity oynatici zincirini (embed token -> AYAR -> HLS8 master) cozer, coklu kalite ve tr/en altyazi izlerini destekler.",
-      "version": "1.0.0",
+      "description": "HDFilmDelisi (hdfilmdelisi1.com) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. Vixolity oynatici zincirini (embed token -> AYAR -> HLS8 master) cozer, coklu kalite ve tr/en altyazi izlerini destekler. v1.0.1: /api/search ucu site tarafindan kapatildigi icin arama sitemap katalogu yedegi ile yapilir: slug puanlama sonrasi en iyi 5 adayin detay sayfasindaki JSON-LD adi ve yili dogrulanir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "version": "1.0.1",
       "author": "HDFilmDelisi Scraper",
       "supportedTypes": [
         "movie",
@@ -270,29 +270,6 @@
       "contentLanguage": [
         "tr",
         "en"
-      ],
-      "limited": false,
-      "disabledPlatforms": [],
-      "supportsExternalPlayer": true
-    },
-    {
-      "id": "dizilla",
-      "name": "Dizilla",
-      "description": "Dizilla (dizilla2.org, yedek dizilla.la) uzerinden Turkce altyazili ve dublajli yabanci, yerli ve Asya dizileri ile anime akislari. Guncel tema: arama /ara sayfasi kartlarindan (yedek arsiv + kategori listeleri), dizi sayfasindaki sezon/bolum yollari ve bolum sayfasindaki iframe.php oynaticilarindan akis cozumlenir. NextPlayer (Pichive) config'inde gate varsa ES5 SHA-256 ile p nonce'u uretilir; master.m3u8 dogrulanir ve kalite etiketi varyantlardan okunur. ContentX ailesi (hotlinger, playru, pichive.online) openPlayer/source2.php uzerinden HLS olarak cozer; Turkce dublaj kaynagi ve altyazilar desteklenir. JS challenge zinciri (window.location.replace yonlendirmeleri ve yeniden yukleme kilitleri) cerez kavanozu ile otomatik takip edilir; Sec-Fetch basliklari ve bayat cerez sifirlamasi ile Cloudflare 403'lerine gecilir. Sitenin agresif hiz limitine karsi 3 saniyelik istek arasi beklemesi ve 429/401 yanitlarinda uzun geri cekilmeli yeniden deneme vardir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir.",
-      "version": "1.0.3",
-      "author": "Dizilla Scraper",
-      "supportedTypes": [
-        "tv",
-        "anime"
-      ],
-      "filename": "providers/dizilla.js",
-      "enabled": true,
-      "formats": [
-        "m3u8"
-      ],
-      "logo": "",
-      "contentLanguage": [
-        "tr"
       ],
       "limited": false,
       "disabledPlatforms": [],
