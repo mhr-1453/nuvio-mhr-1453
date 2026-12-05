@@ -1,7 +1,7 @@
 // ==========================================================================================
-// Dizilla Scraper for Nuvio Local Scrapers — v2.1.0
+// Dizilla Scraper for Nuvio Local Scrapers — v2.1.1
 // ------------------------------------------------------------------------------------------
-// Site : dizilla.la (yedek alan adi: dizilla2.org) — yabanci/yerli/Asya dizileri + anime
+// Site : dizilla2.org (yedek alan adi: dizilla.la) — yabanci/yerli/Asya dizileri + anime
 // Tur  : Dizi, anime
 //
 // v2.0.0 (2026-12-05) — SITENIN YENI TEMASINA GORE TAM YENIDEN YAZIM:
@@ -47,6 +47,12 @@
 //     "One moment, please" tarzi window.location.reload kilitlari siteGet icerisinde cerez
 //     kavanozu ile otomatik takip edilir (en fazla 4 adim; token tarayiciya gerek olmadan
 //     sunucu tarafindan verilen JWT URL'si izlenerek gecilir).
+//
+// v2.1.1 (2026-12-05):
+//   - dizilla2.org resmi guncel adres oldugu icin birincil alana tasindi (dizilla.la yedek).
+//   - Cloudflare parmak izi denetimi icin Sec-Fetch-Dest/Mode/Site/User ve
+//     Upgrade-Insecure-Requests basliklari eklendi (eksikleri 403 sebebidir).
+//   - Bayat oturum cerezi 403/401 uretiyorsa cerez bir kez sifirlanip istek tekrarlanir.
 // ==========================================================================================
 'use strict';
 
@@ -54,7 +60,7 @@
 // 1) Sabitler
 // ==========================================================================================
 
-var BASE_CANDIDATES = ['https://dizilla.la', 'https://dizilla2.org'];
+var BASE_CANDIDATES = ['https://dizilla2.org', 'https://dizilla.la'];
 var BASE = BASE_CANDIDATES[0];
 var _resolvedBase = null;
 var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -320,6 +326,7 @@ function throttle() {
 }
 
 function baseHeaders(referer, accept, hasBody) {
+  var isJson = String(accept || '').indexOf('json') !== -1;
   var h = {
     'User-Agent': USER_AGENT,
     'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -327,10 +334,20 @@ function baseHeaders(referer, accept, hasBody) {
     'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
     'sec-ch-ua-mobile': '?0',
     'sec-ch-ua-platform': '"Windows"',
+    // Cloudflare tarayici parmak izinde Sec-Fetch basliklarini da denetler; eksikleri 403 sebebidir
+    'Sec-Fetch-Dest': isJson ? 'empty' : 'document',
+    'Sec-Fetch-Mode': isJson ? 'cors' : 'navigate',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-User': isJson ? undefined : '?1',
     'Referer': referer || BASE + '/',
   };
+  if (!isJson) h['Upgrade-Insecure-Requests'] = '1';
   if (hasBody) h['Content-Type'] = 'application/json';
-  return h;
+  var out = {};
+  for (var k in h) {
+    if (Object.prototype.hasOwnProperty.call(h, k) && h[k] !== undefined) out[k] = h[k];
+  }
+  return out;
 }
 
 function mergeCookies(existing, incoming) {
@@ -416,6 +433,12 @@ function siteGet(url, options, attemptNo) {
       opts._hops = (opts._hops || 0) + 1;
       return sleep(1200).then(function () { return siteGet(url, opts, 0); });
     }
+    // 403/401: bayat oturum cerezi bu duruma yol acabilir; cerezi bir kez sifirla ve tekrar dene
+    if ((r.status === 403 || r.status === 401) && String(url).indexOf(BASE) === 0 && _siteCookie && !opts._cookieCleared) {
+      opts._cookieCleared = true;
+      _siteCookie = null;
+      return sleep(400).then(function () { return siteGet(url, opts, 0); });
+    }
     // 403 CF kesin engelidir; 1 kez tekrar, sonra vazgec (uzun kilitlenmeyi onler)
     if (n < (r.status === 403 ? 1 : 2) && (r.status === 403 || r.status === 429 || r.status >= 500)) {
       return sleep(800 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
@@ -448,7 +471,7 @@ function getJson(url, options) {
   });
 }
 
-/** Calisan base alan adini secer (dizilla.la -> dizilla2.org); sonucu oturum boyunca cache'ler. */
+/** Calisan base alan adini secer (dizilla2.org -> dizilla.la); sonucu oturum boyunca cache'ler. */
 function resolveBase() {
   if (_resolvedBase) return Promise.resolve(_resolvedBase);
   var idx = 0;
