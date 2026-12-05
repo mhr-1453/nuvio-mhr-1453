@@ -1,7 +1,7 @@
 // ==========================================================================================
-// Dizilla Scraper for Nuvio Local Scrapers — v2.0.0
+// Dizilla Scraper for Nuvio Local Scrapers — v2.1.0
 // ------------------------------------------------------------------------------------------
-// Site : dizilla.la (yabanci/yerli/Asya dizileri + anime; Turkce altyazi/dublaj)
+// Site : dizilla.la (yedek alan adi: dizilla2.org) — yabanci/yerli/Asya dizileri + anime
 // Tur  : Dizi, anime
 //
 // v2.0.0 (2026-12-05) — SITENIN YENI TEMASINA GORE TAM YENIDEN YAZIM:
@@ -40,6 +40,13 @@
 //   - Cloudflare datacenter IP'lerine 403 verebilir; getStreams bos dizi dondurur.
 //   - Tum kod ES5: async/await, template literal, Map/Set, spread, for...of, URL/Buffer
 //     kullanilmaz; regex'lerde 's' bayragi kullanilmaz (Hermes uyumlulugu).
+//
+// v2.1.0 (2026-12-05):
+//   - Alan adi yedegi: dizilla.la acilmazsa dizilla2.org denenir (ayni platform, ayni tema).
+//   - JS challenge zinciri: "Loading..." + window.location.replace('...') yonlendirmeleri ve
+//     "One moment, please" tarzi window.location.reload kilitlari siteGet icerisinde cerez
+//     kavanozu ile otomatik takip edilir (en fazla 4 adim; token tarayiciya gerek olmadan
+//     sunucu tarafindan verilen JWT URL'si izlenerek gecilir).
 // ==========================================================================================
 'use strict';
 
@@ -47,7 +54,9 @@
 // 1) Sabitler
 // ==========================================================================================
 
-var BASE = 'https://dizilla.la';
+var BASE_CANDIDATES = ['https://dizilla.la', 'https://dizilla2.org'];
+var BASE = BASE_CANDIDATES[0];
+var _resolvedBase = null;
 var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
@@ -396,6 +405,17 @@ function siteGet(url, options, attemptNo) {
       });
     });
   }).then(function (r) {
+    // JS challenge zinciri: window.location.replace('...') yonlendirmesini cerezlerle takip et
+    var jre = /window\.location\.replace\('([^']+)'\)/.exec(r.body || '');
+    if (jre && r.status === 200 && (opts._hops || 0) < 4) {
+      opts._hops = (opts._hops || 0) + 1;
+      return siteGet(jre[1], opts, 0);
+    }
+    // "One moment, please" tarzi yeniden yukleme kilidi: kisa bekleme sonrasi cookie ile tekrar
+    if (r.status === 200 && /window\.location\.reload\(\)/.test(r.body || '') && (opts._hops || 0) < 4) {
+      opts._hops = (opts._hops || 0) + 1;
+      return sleep(1200).then(function () { return siteGet(url, opts, 0); });
+    }
     // 403 CF kesin engelidir; 1 kez tekrar, sonra vazgec (uzun kilitlenmeyi onler)
     if (n < (r.status === 403 ? 1 : 2) && (r.status === 403 || r.status === 429 || r.status >= 500)) {
       return sleep(800 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
@@ -426,6 +446,36 @@ function getJson(url, options) {
       throw new Error('JSON cozumleme hatasi: ' + url);
     }
   });
+}
+
+/** Calisan base alan adini secer (dizilla.la -> dizilla2.org); sonucu oturum boyunca cache'ler. */
+function resolveBase() {
+  if (_resolvedBase) return Promise.resolve(_resolvedBase);
+  var idx = 0;
+  function tryNext() {
+    if (idx >= BASE_CANDIDATES.length) {
+      _resolvedBase = BASE_CANDIDATES[0];
+      BASE = _resolvedBase;
+      console.log('[Dizilla][base] hicbir alan adi icerik vermedi; varsayilan: ' + BASE);
+      return Promise.resolve(_resolvedBase);
+    }
+    var cand = BASE_CANDIDATES[idx++];
+    return siteGet(cand + '/', { referer: cand + '/', _hops: 0 }, 0).then(function (r) {
+      var body = r.body || '';
+      if (r.status === 200 && body.indexOf('/dizi/') !== -1) {
+        _resolvedBase = cand;
+        BASE = cand;
+        console.log('[Dizilla][base] aktif alan adi: ' + BASE);
+        return _resolvedBase;
+      }
+      console.log('[Dizilla][base] ' + cand + ' -> ' + r.status + ' (elendi), siradaki deneniyor');
+      return tryNext();
+    }).catch(function () {
+      console.log('[Dizilla][base] ' + cand + ' ag hatasi, siradaki deneniyor');
+      return tryNext();
+    });
+  }
+  return tryNext();
 }
 
 // ==========================================================================================
@@ -563,7 +613,7 @@ function parseSeriesPage(html, slug) {
     seen[key] = true;
     episodes.push({ season: s, number: e, path: '/' + path });
   }
-  // yedek: ham HTML'deki a[href*='-sezon-'] baglantilari
+  // yedek: ham HTML'deki aref*='-sezon-'] baglantilari
   if (!episodes.length) {
     var aRe = /<a\b[^>]*href\s*=\s*(?:"([^"]*-sezon-\d+-bolum[^"]*)"|'([^']*-sezon-\d+-bolum[^']*)')/gi;
     while ((em = aRe.exec(payload))) {
@@ -986,7 +1036,8 @@ function getStreams(id, mediaType, season, episode) {
   var s = toInt(season) || 1;
   var e = toInt(episode) || 1;
 
-  return resolveItem(id, mediaType).then(function (item) {
+  return resolveBase().then(function () {
+    return resolveItem(id, mediaType).then(function (item) {
     console.log(logPrefix + ' eslesme { title: ' + item.title + ', url: ' + item.url + ' }');
     return getSeriesData(item.url).then(function (series) {
       var seriesTitle = series.title || item.title || '';
@@ -1062,6 +1113,7 @@ function getStreams(id, mediaType, season, episode) {
         });
       });
     });
+  });
   }).then(function (streams) {
     console.log(logPrefix + ' tamamlandi: ' + streams.length + ' akis');
     return streams;
@@ -1090,6 +1142,7 @@ if (typeof module !== 'undefined' && module.exports) {
       pickBestMatch: pickBestMatch,
       fetchMasterInfo: fetchMasterInfo,
       normalizeForCompare: normalizeForCompare,
+      resolveBase: resolveBase,
     }
   };
 }
