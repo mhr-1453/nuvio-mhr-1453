@@ -1,7 +1,7 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve Dizilla (dizilla.la) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
@@ -278,7 +278,7 @@
     {
       "id": "dizilla",
       "name": "Dizilla",
-      "description": "Dizilla (dizilla.la) uzerinden Turkce altyazili ve dublajli yabanci, yerli ve Asya dizileri ile anime akislari. Next.js RSC flight + JSON-LD verisi kullanilir; arama once public RPC (/api/mj getSearchSuggest), sonra SSR arama sayfasi, en son kategori listeleri uzerinden yapilir. Bolum sayfasindaki sources dizisindeki pichive/hotlinger/playru vb. embed'leri regex + JSON anahtarlari + base64 blob + string birlestirme teknikleriyle HLS/MP4'e cozer; master.m3u8 kalite varyantlari okunur. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir. Not: Cloudflare datacenter IP'lerine 403 verebilir.",
+      "description": "Dizilla (dizilla.la) uzerinden Turkce altyazili ve dublajli yabanci, yerli ve Asya dizileri ile anime akislari. Guncel tema: arama /ara sayfasi kartlarindan (yedek arsiv + kategori listeleri), dizi sayfasindaki sezon/bolum yollari ve bolum sayfasindaki iframe.php oynaticilarindan akis cozumlenir. NextPlayer (Pichive) config'inde gate varsa ES5 SHA-256 ile p nonce'u uretilir; master.m3u8 dogrulanir ve kalite etiketi varyantlardan okunur. ContentX ailesi (hotlinger, playru, pichive.online) openPlayer/source2.php uzerinden HLS olarak cozer; Turkce dublaj kaynagi ve altyazilar desteklenir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir. Not: Cloudflare datacenter IP'lerine 403 verebilir.",
       "version": "1.0.0",
       "author": "Dizilla Scraper",
       "supportedTypes": [
@@ -288,8 +288,7 @@
       "filename": "providers/dizilla.js",
       "enabled": true,
       "formats": [
-        "m3u8",
-        "mp4"
+        "m3u8"
       ],
       "logo": "",
       "contentLanguage": [
