@@ -1,43 +1,43 @@
 // ==========================================================================================
-// Dizilla Scraper for Nuvio Local Scrapers
+// Dizilla Scraper for Nuvio Local Scrapers — v2.0.0
 // ------------------------------------------------------------------------------------------
-// Kaynak: dizilla-scraper.js (tek dosya Node CLI scraper, dizilla.la) Nuvio saglayici
-// bicimine cevirilmistir (ES5 + Promise zinciri, Hermes uyumlu).
+// Site : dizilla.la (yabanci/yerli/Asya dizileri + anime; Turkce altyazi/dublaj)
+// Tur  : Dizi, anime
 //
-// Site  : dizilla.la (yabanci/yerli/Asya dizileri + anime; Turkce altyazi/dublaj)
-// Tur   : Dizi, anime
+// v2.0.0 (2026-12-05) — SITENIN YENI TEMASINA GORE TAM YENIDEN YAZIM:
+//   Eski Next.js RSC flight + /api/mj akisi OLU. Guncel site yapisini referans alan
+//   guncel CloudStream modulleriyle (Jung1330 StreamTest 2026-11-27, BTVault) birebir
+//   saglanmistir:
 //
-// URL YAPISI
-//   Dizi detay : /dizi/<slug>
-//   Bolum      : /<slug>-<S>-sezon-<E>-bolum
-//   Arama      : /ara?q=<q>   + public RPC: POST /api/mj {action:'getSearchSuggest',params:[q,20]}
-//   Katalog    : /yabanci-dizi-izle, /turkce-dublaj-dizi-izle, /yerli-dizi-izle,
-//                /anime-izle, /asya-dizileri-izle, /kdrama-izle, /imdb-top-100
+//   ARAMA
+//     1. /ara?q=<q>  -> a[href^='/dizi/'] kartlari (aria-label / img alt -> baslik)
+//     2. /arsiv + /yabanci-dizi-izle + ana sayfa -> istemci tarafi filtre (fallback)
 //
-// VERI
-//   Site Next.js (App Router); liste/dizi/bolum verisi "self.__next_f.push([1,\"...\"])"
-//   RSC flight yiginindan + <script type="application/ld+json"> JSON-LD'den cikarilir.
+//   DIZI + BOLUM
+//     /dizi/<slug> sayfasinin HTML'indeki tum "-<S>-sezon-<E>-bolum" yollari regex ile
+//     cikarilir (JSON-LD/Next.js verisi dahil); yedek: a[href*='-sezon-'] baglantilari.
 //
-// VIDEO ZINCIRI (pichive/hotlinger/playru/filese/okvip/medokvip embed'leri)
-//   1. bolum sayfasindaki flight payload'inda "sources" dizisi: {key, lang, langLabel,
-//      src (embed URL), trailer}
-//   2. embed sayfasindan (aday host'lar ile ayni ?v= kimligi) aday akis URL'leri toplanir:
-//      regex (.m3u8/.mpd/.mp4) + JSON anahtarlari (file/src/hls/dash/playlist/url) +
-//      base64 blob'lar + ["a","b"].join('') + string birlestirme zincirleri
-//   3. embed sayfasindaki get.php/api kaynaklari da denenir (x-requested-with)
-//   4. master.m3u8 bulundugunda kalite varyantlari (RESOLUTION) okunur, en yuksek
-//      kalite etiketi olarak yazilir; akis URL'si MASTER olarak gecer (ses ayrigi olan
-//      master'larin sessiz video sorununu onler)
+//   VIDEO ZINCIRI
+//     1. Bolum sayfasindaki /iframe.php?v=<id> iframe'leri (Pichive/NextPlayer):
+//        iframe HTML'inde window.NP_CONFIG JSON'u (brace-matching ile cikarilir):
+//        sources[].master (master.m3u8), subtitles[] (altyazi), gate { n }.
+//        Gate (2026-11-14 kurallari): sha256("<nonce>|<sabit>|<gate.n>") 3. 32-bit
+//        kelimesinin (byte 8..11) alt 12 biti sifir olacak sekilde ondalik nonce
+//        aranir; sabit iframe HTML'indeki String.fromCharCode(<sayilar>) ifadesinden
+//        okunur (varsayilan "RT6Px-k_Tv"). Akis URL'si master + "&p=<nonce>".
+//        Eski kural (base36 nonce + "oDesGxmweI" tuz, byte 24..27 >>> 20 == 0) yedek
+//        olarak denenir.
+//        Master m3u8 fetch edilerek dogrulanir (#EXTM3U); kalite etiketi varyantlardan.
+//     2. ContentX ailesi (contentx.me, hotlinger.com, playru.net, pichive.online ve
+//        four.* kardesleri): embed sayfasindan window.openPlayer('<id>') -> <origin>/
+//        source2.php?v=<id> -> "file":"...m3u8"; dublaj kaynagi "<id>','Türkçe"
+//        kalibindan; altyazilar "file","label" ciftlerinden.
 //
-// Nuvio sozlesmesi: module.exports = { getStreams }
-//   getStreams(id, mediaType, season, episode) -> Promise<[{name,title,url,quality,size,headers,subtitles}]>
-//   id: TMDB id (sayi) veya IMDB id ("tt1234567") | mediaType: "movie" | "tv" | "anime"
+//   ESLESME: TMDB/Cinemeta adlari (orijinal + alternatif) + dice benzerligi; arama
+//   kartlarinda yil verisi bulunmadigi icin yil kapisi yalnizca veri varken uygulanir.
 //
-// NOTLAR
-//   - Eslesme korumasi: TMDB/Cinemeta adlari + yil kapisi (fark > 1 elenir), birebir ad
-//     eslesmesi ve dice benzerligi; yanlis dizi oynatma onlenir.
-//   - Cloudflare datacenter IP'lerine 403 verebilir; bu durumda getStreams bos dizi
-//     dondurur (kullanici IP'si veya proxy gerekebilir).
+//   NOTLAR
+//   - Cloudflare datacenter IP'lerine 403 verebilir; getStreams bos dizi dondurur.
 //   - Tum kod ES5: async/await, template literal, Map/Set, spread, for...of, URL/Buffer
 //     kullanilmaz; regex'lerde 's' bayragi kullanilmaz (Hermes uyumlulugu).
 // ==========================================================================================
@@ -48,21 +48,25 @@
 // ==========================================================================================
 
 var BASE = 'https://dizilla.la';
-var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
 var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 var CINEMETA_URL = 'https://v3-cinemeta.strem.io/meta/';
 
-var CATEGORY_PATHS = [
-  '/yabanci-dizi-izle',
-  '/turkce-dublaj-dizi-izle',
-  '/yerli-dizi-izle',
-  '/anime-izle',
-  '/asya-dizileri-izle',
-  '/kdrama-izle',
-  '/imdb-top-100'
-];
+var LISTING_PATHS = ['/arsiv', '/yabanci-dizi-izle'];
+
+// ContentX ailesi embed hostlari (origin-independent source2.php)
+var CONTENTX_HOST_RE = /(?:^|\.)((?:four\.)?(?:contentx\.me|hotlinger\.com|playru\.net|pichive\.online))$/i;
+
+var SERIES_HREF_RE = /^\/dizi\/([a-z0-9\-]+)\/?$/i;
+var EPISODE_PATH_RE = /([a-z0-9\-]+?)-(\d+)-sezon-(\d+)-bolum/gi;
+var IFRAME_RE = /https?:\/\/[^"'\s\\]+?\/iframe\.php\?v=[A-Za-z0-9_\-]+/g;
+var CONTENTX_URL_RE = /https?:\/\/[^"'\s\\<>]*(?:contentx\.me|hotlinger\.com|playru\.net|pichive\.online)\/[^"'\s\\<>]*/gi;
+
+var GATE_DEFAULT_CONSTANT = 'RT6Px-k_Tv';
+var GATE_LEGACY_SALT = 'oDesGxmweI';
+var GATE_MAX_NONCE = 3000000;
 
 // ==========================================================================================
 // 2) Metin yardimcilari
@@ -70,21 +74,18 @@ var CATEGORY_PATHS = [
 
 var ENTITIES = [
   ['&amp;', '&'], ['&lt;', '<'], ['&gt;', '>'], ['&quot;', '"'], ['&#39;', "'"], ['&apos;', "'"],
-  ['&nbsp;', ' '], ['&ndash;', String.fromCharCode(8211)], ['&mdash;', String.fromCharCode(8212)],
-  ['&hellip;', String.fromCharCode(8230)],
-  ['&uuml;', 'u'], ['&ouml;', 'o'], ['&ccedil;', 'c'],
-  ['&Uuml;', 'U'], ['&Ouml;', 'O'], ['&Ccedil;', 'C']
+  ['&nbsp;', ' '], ['&ndash;', String.fromCharCode(8211)], ['&mdash;', String.fromCharCode(8212)]
 ];
 
 function decodeEntities(s) {
-  var out = String(s == null ? '' : s);
-  var hexRe = /&#x([0-9A-Fa-f]+);/g;
-  out = out.replace(hexRe, function (m, h) {
-    return String.fromCharCode(parseInt(h, 16));
+  var out = String(s || '');
+  out = out.replace(/&#x([0-9a-fA-F]{1,6});/g, function (m, h) {
+    var c = parseInt(h, 16);
+    return isNaN(c) ? m : String.fromCharCode(c);
   });
-  var decRe = /&#([0-9]+);/g;
-  out = out.replace(decRe, function (m, d) {
-    return String.fromCharCode(parseInt(d, 10));
+  out = out.replace(/&#(\d{1,7});/g, function (m, d) {
+    var c = parseInt(d, 10);
+    return isNaN(c) ? m : String.fromCharCode(c);
   });
   for (var i = 0; i < ENTITIES.length; i++) {
     out = out.split(ENTITIES[i][0]).join(ENTITIES[i][1]);
@@ -93,496 +94,47 @@ function decodeEntities(s) {
 }
 
 function toInt(v) {
-  var n = parseInt(String(v == null ? '' : v).replace(/[^0-9-]/g, ''), 10);
+  if (v == null) return null;
+  var n = parseInt(String(v).replace(/[^0-9]/g, ''), 10);
   return isNaN(n) ? null : n;
 }
 
-/** URL'nin origin kismini verir (URL sinifi kullanmadan). */
-function originOf(u) {
-  var idx = String(u || '').indexOf('://');
-  if (idx === -1) return null;
-  var rest = String(u).substring(idx + 3);
-  var slash = rest.indexOf('/');
-  return String(u).substring(0, idx + 3) + (slash === -1 ? rest : rest.substring(0, slash));
-}
-
-/** URL'nin host (yetki) kismini verir. */
-function hostOf(u) {
-  var origin = originOf(u);
-  if (!origin) return String(u || '');
-  return origin.replace(/^https?:\/\//, '');
-}
-
-/** Goreli yolu mutlak yapar (base: mutlak URL). */
 function absolutize(u, base) {
-  if (!u) return null;
-  u = String(u);
-  if (u.indexOf('://') !== -1) return u;
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (/^https?:\/\//i.test(u)) return u;
   if (u.indexOf('//') === 0) return 'https:' + u;
-  if (u.charAt(0) === '/') return originOf(base) + u;
-  return String(base).substring(0, String(base).lastIndexOf('/') + 1) + u;
+  if (u.indexOf('/') === 0) return base + u;
+  return base + '/' + u;
 }
 
-/** Mutlak URL'yi path + query'ye indirger (dizilla yollari icin). */
-function toSitePath(u) {
-  var s = String(u || '');
-  var m = /^https?:\/\/[^\/]+(\/[\s\S]*)$/.exec(s);
-  if (m) s = m[1];
-  return s;
+function originOf(u) {
+  var m = /^https?:\/\/[^\/]+/i.exec(String(u || ''));
+  return m ? m[0] : '';
 }
 
-/** Embed host'undan saglayici adini turer. */
-function providerOf(host) {
-  var h = String(host || '').toLowerCase();
-  var table = [
-    [/pichive\.online/, 'pichive'],
-    [/hotlinger\.com/, 'hotlinger'],
-    [/playru\.net/, 'playru'],
-    [/filese\.me/, 'filese'],
-    [/okvip\.cab/, 'okvip'],
-    [/betper\d*\.com|betflix\d*\.com/, 'betper'],
-    [/medokvip\.com/, 'medokvip'],
-    [/vod\.pe|ok\.ru|dailymotion\.com|youtube\.com|youtu\.be/, 'external'],
-    [/macellan\.online|ampproject\.org/, 'macellan']
-  ];
-  for (var i = 0; i < table.length; i++) {
-    if (table[i][0].test(h)) return table[i][1];
-  }
-  return h.replace(/^www\./, '');
+/** HTML attribute degeri (tek/cift tirnaki). */
+function attrOf(tagText, name) {
+  var re = new RegExp(name + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+  var m = re.exec(tagText);
+  if (!m) return null;
+  return decodeEntities(m[2] != null ? m[2] : (m[3] != null ? m[3] : m[4] || ''));
 }
 
-/** URL uzantisindan akis tipini tahmin eder. */
-function detectType(url) {
-  var u = String(url).toLowerCase().split('?')[0];
-  if (u.indexOf('.m3u8') === u.length - 5 && u.indexOf('.m3u8') !== -1) return 'hls';
-  if (u.indexOf('.mpd') === u.length - 4 && u.indexOf('.mpd') !== -1) return 'dash';
-  if (u.indexOf('.mp4') === u.length - 4 && u.indexOf('.mp4') !== -1) return 'mp4';
-  if (u.indexOf('.m4v') === u.length - 4 && u.indexOf('.m4v') !== -1) return 'mp4';
-  if (u.indexOf('.webm') === u.length - 5 && u.indexOf('.webm') !== -1) return 'mp4';
-  if (/master|playlist|index\.m3u8/.test(u)) return 'hls';
-  return 'unknown';
+/** flight/JSON icindeki \", \/ ... kalintilarini acar. */
+function unescapeHtmlPayload(html) {
+  var t = String(html || '');
+  t = t.split('\\"').join('"');
+  t = t.split('\\/').join('/');
+  t = t.split('\\u002F').join('/').split('\\u002f').join('/');
+  t = t.split('\\u003A').join(':').split('\\u003a').join(':');
+  t = t.split('\\u0026').join('&');
+  return t;
 }
-
-// ==========================================================================================
-// 3) Saf ES5 base64 (embed blob'larindaki gizli URL'ler icin)
-// ==========================================================================================
-
-var B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-var B64_LOOKUP = {};
-(function () {
-  for (var i = 0; i < 64; i++) B64_LOOKUP[B64_ALPHABET.charAt(i)] = i;
-  B64_LOOKUP['-'] = 62;
-  B64_LOOKUP['_'] = 63;
-})();
-
-/** base64 string -> bayt dizisi. */
-function b64ToBytes(s) {
-  s = String(s || '').replace(/[^A-Za-z0-9+\/\-_]/g, '');
-  var out = [];
-  var acc = 0;
-  var bits = 0;
-  for (var i = 0; i < s.length; i++) {
-    var v = B64_LOOKUP[s.charAt(i)];
-    if (v === undefined) continue;
-    acc = (acc << 6) | v;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      out.push((acc >> bits) & 0xff);
-    }
-  }
-  return out;
-}
-
-/** bayt dizisi -> UTF-8 string (manuel, ES5). */
-function bytesToUtf8(bytes) {
-  var out = '';
-  var i = 0;
-  while (i < bytes.length) {
-    var c = bytes[i];
-    if (c < 0x80) { out += String.fromCharCode(c); i += 1; }
-    else if (c < 0xe0) {
-      out += String.fromCharCode(((c & 0x1f) << 6) | (bytes[i + 1] & 0x3f));
-      i += 2;
-    } else if (c < 0xf0) {
-      out += String.fromCharCode(((c & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
-      i += 3;
-    } else {
-      var cp = ((c & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f);
-      cp -= 0x10000;
-      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
-      i += 4;
-    }
-  }
-  return out;
-}
-
-// ==========================================================================================
-// 4) Ag katmani (throttle + cookie kavanozu + yeniden deneme)
-// ==========================================================================================
-
-var _lastRequestAt = 0;
-var _siteCookie = null;
-
-function sleep(ms) {
-  return new Promise(function (resolve) { setTimeout(resolve, ms); });
-}
-
-function throttle() {
-  var wait = _lastRequestAt + 250 - Date.now();
-  _lastRequestAt = Date.now();
-  return wait > 0 ? sleep(wait) : Promise.resolve();
-}
-
-function baseHeaders(referer, accept, hasBody) {
-  var h = {
-    'User-Agent': USER_AGENT,
-    'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
-    'Cache-Control': 'no-cache',
-    'Pragma': 'no-cache',
-    'sec-ch-ua': '"Chromium";v="126", "Not-A.Brand";v="24"',
-    'sec-ch-ua-mobile': '?0',
-    'sec-ch-ua-platform': '"Windows"',
-    'Referer': referer || BASE + '/',
-  };
-  if (hasBody) h['Content-Type'] = 'application/json';
-  return h;
-}
-
-function mergeCookies(existing, incoming) {
-  if (!incoming) return existing || null;
-  var map = {};
-  var i, one, eq;
-  var cur = String(existing || '').split(';');
-  for (i = 0; i < cur.length; i++) {
-    one = cur[i].trim();
-    eq = one.indexOf('=');
-    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
-  }
-  var add = String(incoming).split(/,(?=[^;]+?=)/);
-  for (i = 0; i < add.length; i++) {
-    one = add[i].split(';')[0].trim();
-    eq = one.indexOf('=');
-    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
-  }
-  var out = [];
-  for (var k in map) {
-    if (Object.prototype.hasOwnProperty.call(map, k)) out.push(k + '=' + map[k]);
-  }
-  return out.length ? out.join('; ') : (existing || null);
-}
-
-/** Set-Cookie basliklarini savunmaci bicimde toplar. */
-function cookieFromHeaders(headers) {
-  if (!headers) return null;
-  var parts = [];
-  try {
-    var got = typeof headers.get === 'function' ? headers.get('set-cookie') : null;
-    if (got) {
-      if (typeof got === 'string') parts = got.split(/,(?=[^;]+?=)/);
-      else if (typeof got.length === 'number') parts = got;
-    }
-  } catch (e) { parts = []; }
-  if (!parts.length) {
-    try {
-      var map = headers.map || headers._headers || null;
-      var raw = map ? (map['set-cookie'] || map['Set-Cookie']) : null;
-      if (raw) parts = typeof raw.length === 'number' ? raw : [String(raw)];
-    } catch (e2) { parts = []; }
-  }
-  var out = [];
-  for (var i = 0; i < parts.length; i++) {
-    var one = String(parts[i]).split(';')[0];
-    if (one && one.indexOf('=') !== -1 && out.indexOf(one) === -1) out.push(one);
-  }
-  return out.length ? out.join('; ') : null;
-}
-
-/** Genel istek. Yanit {status, body, headers, finalUrl} dondurur; 403/429/5xx'te tekrar dener. */
-function siteGet(url, options, attemptNo) {
-  var opts = options || {};
-  var n = attemptNo || 0;
-  return throttle().then(function () {
-    var reqHeaders = Object.assign(
-      baseHeaders(opts.referer, opts.accept, !!opts.body),
-      opts.extraHeaders || {}
-    );
-    if (String(url).indexOf(BASE) === 0 && _siteCookie) reqHeaders['Cookie'] = _siteCookie;
-    return fetch(url, {
-      method: opts.method || 'GET',
-      headers: reqHeaders,
-      body: opts.body,
-    }).then(function (res) {
-      if (String(url).indexOf(BASE) === 0) {
-        var got = cookieFromHeaders(res.headers);
-        if (got) _siteCookie = mergeCookies(_siteCookie, got);
-      }
-      return res.text().then(function (body) {
-        return { status: res.status, body: body, headers: res.headers, finalUrl: res.url || url };
-      });
-    });
-  }).then(function (r) {
-    if (n < 2 && (r.status === 403 || r.status === 429 || r.status >= 500)) {
-      return sleep(1500 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
-    }
-    return r;
-  }).catch(function (err) {
-    if (n < 2) {
-      return sleep(600 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
-    }
-    throw err;
-  });
-}
-
-/** HTML sayfa ceker; 200 degilse hata firlatir. */
-function getPage(url, options) {
-  return siteGet(url, options).then(function (r) {
-    if (r.status !== 200) throw new Error('Sayfa ' + r.status + ': ' + url);
-    return r.body;
-  });
-}
-
-/** JSON istek. */
-function getJson(url, options) {
-  var opts = Object.assign({ accept: 'application/json, text/plain, */*' }, options || {});
-  return siteGet(url, opts).then(function (r) {
-    if (r.status !== 200) throw new Error('JSON ' + r.status + ': ' + url);
-    try {
-      return JSON.parse(r.body);
-    } catch (e) {
-      throw new Error('JSON cozumleme hatasi: ' + url);
-    }
-  });
-}
-
-// ==========================================================================================
-// 5) RSC flight + JSON-LD parser
-// ==========================================================================================
-
-/** Next.js "self.__next_f.push([1,\"...\"])" yiginini decode eder (ES5, 's' bayragi yok). */
-function parseFlight(html) {
-  var re = /self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)/g;
-  var out = '';
-  var m;
-  while ((m = re.exec(html))) {
-    try { out += JSON.parse('"' + m[1] + '"'); } catch (e) { /* atlanir */ }
-  }
-  return out;
-}
-
-/** <script type="application/ld+json"> bloklarini toplar. */
-function parseJsonLd(html) {
-  var out = [];
-  var re = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  var m;
-  while ((m = re.exec(html))) {
-    var raw = decodeEntities(m[1]).replace(/^\s+|\s+$/g, '');
-    try {
-      out.push(JSON.parse(raw));
-    } catch (e) {
-      try {
-        var fixed = raw.replace(/\\u00([0-9a-fA-F]{2})/g, function (x, h) {
-          return String.fromCharCode(parseInt(h, 16));
-        });
-        out.push(JSON.parse(fixed));
-      } catch (e2) { /* bozuk JSON-LD */ }
-    }
-  }
-  return out;
-}
-
-/**
- * Metindeki dengeli JSON nesnelerini toplar; tum needle'leri iceren en kucuk
- * nesneyi once dondurur. (Map yok: start->end nesnesi + artan siralama)
- */
-function findJsonObjects(text, needles) {
-  if (!text) return [];
-  var matched = {};
-  var stack = [];
-  var inStr = false;
-  var esc = false;
-  var i, c;
-  for (i = 0; i < text.length; i++) {
-    c = text.charAt(i);
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === '\\') esc = true;
-      else if (c === '"') inStr = false;
-      continue;
-    }
-    if (c === '"') { inStr = true; continue; }
-    if (c === '{') stack.push(i);
-    else if (c === '}') {
-      var start = stack.pop();
-      if (start !== undefined) matched[start] = i;
-    }
-  }
-  var results = [];
-  for (var s in matched) {
-    if (!Object.prototype.hasOwnProperty.call(matched, s)) continue;
-    var slice = text.substring(Number(s), matched[s] + 1);
-    var ok = true;
-    for (var j = 0; j < needles.length; j++) {
-      if (slice.indexOf(needles[j]) === -1) { ok = false; break; }
-    }
-    if (!ok) continue;
-    try {
-      results.push({ size: slice.length, value: JSON.parse(slice) });
-    } catch (e) { /* bozuk JSON */ }
-  }
-  results.sort(function (a, b) { return a.size - b.size; });
-  return results;
-}
-
-/** En kucuk uygun JSON nesnesini dondurur (yoksa null). */
-function pickJsonObject(text, needleSets) {
-  for (var i = 0; i < needleSets.length; i++) {
-    var found = findJsonObjects(text, needleSets[i]);
-    if (found.length) return found[0].value;
-  }
-  return null;
-}
-
-function pickAllJsonObjects(text, needles) {
-  var found = findJsonObjects(text, needles);
-  var out = [];
-  for (var i = 0; i < found.length; i++) out.push(found[i].value);
-  return out;
-}
-
-/** Flight payload'indaki dizi kartlarini ({href,title,year,...}) cikarir. */
-function extractListingItems(flight) {
-  var items = [];
-  var seen = [];
-  var objs = pickAllJsonObjects(flight, ['"href"', '"title"']);
-  for (var i = 0; i < objs.length; i++) {
-    var obj = objs[i];
-    if (!obj || typeof obj.href !== 'string' || typeof obj.title !== 'string') continue;
-    if (obj.href.indexOf('/dizi/') !== 0) continue;
-    if (seen.indexOf(obj.href) !== -1) continue;
-    seen.push(obj.href);
-    items.push({
-      id: obj.id != null ? obj.id : null,
-      href: obj.href,
-      url: obj.href,
-      slug: obj.href.replace(/^\/dizi\//, ''),
-      title: obj.title,
-      poster: obj.poster || null,
-      year: toInt(obj.year),
-      type: 'tv',
-      imdbRating: obj.imdb != null ? obj.imdb : null
-    });
-  }
-  return items;
-}
-
-// ==========================================================================================
-// 6) Arama: public RPC -> SSR arama sayfasi -> kategori taramasi
-// ==========================================================================================
-
-/** 1) public RPC: POST /api/mj {action:'getSearchSuggest'} */
-function apiSearch(query) {
-  return siteGet(BASE + '/api/mj', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'getSearchSuggest', params: [query, 20] }),
-    accept: 'application/json',
-    referer: BASE + '/',
-  }).then(function (r) {
-    if (r.status !== 200) return [];
-    var j;
-    try { j = JSON.parse(r.body); } catch (e) { return []; }
-    var rows = j && j.result;
-    if (rows && typeof rows === 'object' && typeof rows.length !== 'number' && rows.items) rows = rows.items;
-    if (!rows || typeof rows.length !== 'number') return [];
-    var items = [];
-    for (var i = 0; i < rows.length; i++) {
-      var row = rows[i] || {};
-      var url = row.url ? String(row.url) : null;
-      if (!url || url.indexOf('/dizi/') !== 0) continue;
-      items.push({
-        id: row.title_id != null ? row.title_id : (row.id != null ? row.id : null),
-        title: row.title || row.original_title || null,
-        originalTitle: row.original_title || null,
-        url: url,
-        slug: url.replace(/^\/dizi\//, ''),
-        poster: row.poster_url || row.poster || null,
-        year: toInt(row.year),
-        type: 'tv',
-        genres: Object.prototype.toString.call(row.genres) === '[object Array]' ? row.genres : [],
-        imdbRating: row.imdb != null ? row.imdb : null
-      });
-    }
-    return items;
-  }).catch(function () { return []; });
-}
-
-/** 2) SSR arama sayfasi: /ara?q= */
-function ssrSearch(query) {
-  return getPage(BASE + '/ara?q=' + encodeURIComponent(query), { referer: BASE + '/' })
-    .then(function (html) {
-      return extractListingItems(parseFlight(html));
-    })
-    .catch(function () { return []; });
-}
-
-/** 3) Kategori listelerinde yerel arama (tum kategoriler paralel). */
-function listingScan(query) {
-  var needle = String(query).toLowerCase();
-  var tasks = [];
-  for (var i = 0; i < CATEGORY_PATHS.length; i++) {
-    (function (cat) {
-      tasks.push(
-        getPage(BASE + cat, { referer: BASE + '/' })
-          .then(function (html) {
-            var items = extractListingItems(parseFlight(html));
-            var out = [];
-            for (var k = 0; k < items.length; k++) {
-              var title = String(items[k].title || '').toLowerCase();
-              if (title.indexOf(needle) !== -1) out.push(items[k]);
-            }
-            return out;
-          })
-          .catch(function () { return []; })
-      );
-    })(CATEGORY_PATHS[i]);
-  }
-  return Promise.all(tasks).then(function (groups) {
-    var found = [];
-    var seen = [];
-    for (var g = 0; g < groups.length; g++) {
-      for (var k = 0; k < groups[g].length; k++) {
-        var it = groups[g][k];
-        if (seen.indexOf(it.href) !== -1) continue;
-        seen.push(it.href);
-        found.push(it);
-      }
-    }
-    return found;
-  });
-}
-
-/** Uclu strateji: API -> SSR -> kategori taramasi. */
-function siteSearch(query) {
-  return apiSearch(query).then(function (items) {
-    if (items.length) return { source: 'api', items: items };
-    return ssrSearch(query).then(function (items2) {
-      if (items2.length) return { source: 'ssr', items: items2 };
-      return listingScan(query).then(function (items3) {
-        return { source: 'listing-scan', items: items3 };
-      });
-    });
-  });
-}
-
-// ==========================================================================================
-// 7) TMDB/Cinemeta metadata + sik eslesme
-// ==========================================================================================
 
 function normalizeForCompare(s) {
   var t = String(s || '').toLowerCase();
   try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* normalize yok */ }
-  // Turkce'ye ozel: noktasiz i harfi
   t = t.split('\u0131').join('i');
   return t.replace(/[^a-z0-9]+/g, '');
 }
@@ -615,45 +167,668 @@ function commonPrefixLen(a, b) {
   return p;
 }
 
-/**
- * Arama sonucu icinden en iyi eslesmeyi secer (ad+tip > ad+yil).
- * Yil farki 1 yildan fazlaysa aday elenir; birebir ad eslesmesi ve dice benzerligi.
- */
-function pickBestMatch(items, names, year, wantType) {
-  var best = null;
-  var bestScore = 0;
-  for (var i = 0; i < (items || []).length; i++) {
-    var it = items[i];
-    if (!it || !it.title || !it.url) continue;
-    var itYear = toInt(it.year);
-    var yearKnown = !!year && !!itYear;
-    if (yearKnown && Math.abs(itYear - year) > 1) continue;
-    var nameScore = 0;
-    var itNorm = normalizeForCompare(it.title);
-    for (var j = 0; j < names.length; j++) {
-      if (!names[j]) continue;
-      var nb = normalizeForCompare(names[j]);
-      var eq = itNorm === nb;
-      var pfxOk = commonPrefixLen(itNorm, nb) >= 10 && (!yearKnown || itYear === year);
-      var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
-      var cand;
-      if (eq) cand = 85;
-      else if (pfxOk) cand = Math.max(75, sim * 0.85);
-      else if (nb.length >= 6 && itNorm.indexOf(nb) !== -1) cand = 75;
-      else cand = sim * 0.85;
-      if (cand > nameScore) nameScore = cand;
-    }
-    var score = nameScore;
-    if (yearKnown) score += (itYear === year) ? 15 : 8;
-    if (wantType === 'movie' && it.type === 'movie') score += 5;
-    if (wantType !== 'movie' && it.type !== 'movie') score += 5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = it;
+function slugToTitle(slug) {
+  return String(slug || '').split('-').join(' ').replace(/^\s+|\s+$/g, '');
+}
+
+// ==========================================================================================
+// 3) Saf ES5 SHA-256 (pichive gate cozumu icin; Node crypto referansiyle dogrulanmistir)
+// ==========================================================================================
+
+var SHA_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+];
+
+function utf8Bytes(s) {
+  var str = String(s || '');
+  var out = [];
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f)); }
+    else if (c < 0xd800 || c >= 0xe000) { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)); }
+    else {
+      // surrogat cifti
+      var cp = 0x10000 + ((c - 0xd800) << 10) + (str.charCodeAt(++i) - 0xdc00);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
     }
   }
-  return bestScore >= 60 ? best : null;
+  return out;
 }
+
+function sha256Bytes(msg) {
+  var m = utf8Bytes(msg);
+  var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  var len = m.length;
+  var withPad = len + 9;
+  var blocks = Math.ceil(withPad / 64);
+  var total = blocks * 64;
+  var buf = new Array(total);
+  for (var i = 0; i < len; i++) buf[i] = m[i] & 0xff;
+  buf[len] = 0x80;
+  for (var z = len + 1; z < total; z++) buf[z] = 0;
+  // bit uzunlugu (64-bit big-endian); mesajlar kisa, ust 32 bit 0
+  var bitLen = len * 8;
+  buf[total - 4] = (bitLen >>> 24) & 0xff;
+  buf[total - 3] = (bitLen >>> 16) & 0xff;
+  buf[total - 2] = (bitLen >>> 8) & 0xff;
+  buf[total - 1] = bitLen & 0xff;
+
+  var w = new Array(64);
+  function rotr(x, n) { return ((x >>> n) | (x << (32 - n))) | 0; }
+
+  for (var b = 0; b < blocks; b++) {
+    var off = b * 64;
+    for (var t = 0; t < 16; t++) {
+      w[t] = ((buf[off + t * 4] << 24) | (buf[off + t * 4 + 1] << 16) | (buf[off + t * 4 + 2] << 8) | buf[off + t * 4 + 3]) | 0;
+    }
+    for (var t2 = 16; t2 < 64; t2++) {
+      var s0 = rotr(w[t2 - 15], 7) ^ rotr(w[t2 - 15], 18) ^ (w[t2 - 15] >>> 3);
+      var s1 = rotr(w[t2 - 2], 17) ^ rotr(w[t2 - 2], 19) ^ (w[t2 - 2] >>> 10);
+      w[t2] = (w[t2 - 16] + s0 + w[t2 - 7] + s1) | 0;
+    }
+    var a = H[0], bb = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (var t3 = 0; t3 < 64; t3++) {
+      var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      var ch = (e & f) ^ (~e & g);
+      var temp1 = (h + S1 + ch + SHA_K[t3] + w[t3]) | 0;
+      var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      var maj = (a & bb) ^ (a & c) ^ (bb & c);
+      var temp2 = (S0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + temp1) | 0;
+      d = c; c = bb; bb = a; a = (temp1 + temp2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + bb) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  var out = new Array(32);
+  for (var k = 0; k < 8; k++) {
+    out[k * 4] = (H[k] >>> 24) & 0xff;
+    out[k * 4 + 1] = (H[k] >>> 16) & 0xff;
+    out[k * 4 + 2] = (H[k] >>> 8) & 0xff;
+    out[k * 4 + 3] = H[k] & 0xff;
+  }
+  return out;
+}
+
+/** Pichive gate (2026-11-14 kurali): sha256("<nonce>|<sabit>|<gate>") byte 8..11 & 0xFFF == 0. */
+function solveGateNew(gate, constant) {
+  var tail = '|' + String(constant || '') + '|' + String(gate || '');
+  for (var n = 0; n < GATE_MAX_NONCE; n++) {
+    var d = sha256Bytes(String(n) + tail);
+    var word = ((d[8] << 24) | (d[9] << 16) | (d[10] << 8) | d[11]) >>> 0;
+    if ((word & 0xfff) === 0) return String(n);
+  }
+  return '';
+}
+
+/** Eski gate kurali (yedek): base36 nonce + tuz; byte 24..27 >>> 20 == 0. */
+function solveGateLegacy(gate) {
+  for (var i = 0; i < GATE_MAX_NONCE; i++) {
+    var nonce = i.toString(36);
+    var d = sha256Bytes(String(gate || '') + GATE_LEGACY_SALT + nonce + GATE_LEGACY_SALT);
+    var w = (((d[24] << 24) | (d[25] << 16) | (d[26] << 8) | d[27]) >>> 0);
+    if ((w >>> 20) === 0) return nonce;
+  }
+  return '';
+}
+
+/** iframe HTML'indeki String.fromCharCode(<sayilar>) sabitini okur. */
+function gateConstantFromHtml(html) {
+  var m = /String\.fromCharCode\(([\d,\s]+)\)/.exec(String(html || ''));
+  if (!m) return GATE_DEFAULT_CONSTANT;
+  var parts = m[1].split(',');
+  var out = '';
+  for (var i = 0; i < parts.length; i++) {
+    var c = toInt(parts[i]);
+    if (c != null && c > 0 && c < 0x110000) out += String.fromCharCode(c);
+  }
+  return out || GATE_DEFAULT_CONSTANT;
+}
+
+// ==========================================================================================
+// 4) Ag katmani (throttle + cookie kavanozu + yeniden deneme)
+// ==========================================================================================
+
+var _lastRequestAt = 0;
+var _siteCookie = null;
+
+function sleep(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+function throttle() {
+  var wait = _lastRequestAt + 200 - Date.now();
+  _lastRequestAt = Date.now();
+  return wait > 0 ? sleep(wait) : Promise.resolve();
+}
+
+function baseHeaders(referer, accept, hasBody) {
+  var h = {
+    'User-Agent': USER_AGENT,
+    'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+    'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
+    'Referer': referer || BASE + '/',
+  };
+  if (hasBody) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+function mergeCookies(existing, incoming) {
+  if (!incoming) return existing || null;
+  var map = {};
+  var i, one, eq;
+  var cur = String(existing || '').split(';');
+  for (i = 0; i < cur.length; i++) {
+    one = cur[i].trim();
+    eq = one.indexOf('=');
+    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
+  }
+  var add = String(incoming).split(/,(?=[^;]+?=)/);
+  for (i = 0; i < add.length; i++) {
+    one = add[i].split(';')[0].trim();
+    eq = one.indexOf('=');
+    if (eq > 0) map[one.substring(0, eq)] = one.substring(eq + 1);
+  }
+  var out = [];
+  for (var k in map) {
+    if (Object.prototype.hasOwnProperty.call(map, k)) out.push(k + '=' + map[k]);
+  }
+  return out.length ? out.join('; ') : (existing || null);
+}
+
+function cookieFromHeaders(headers) {
+  if (!headers) return null;
+  var parts = [];
+  try {
+    var got = typeof headers.get === 'function' ? headers.get('set-cookie') : null;
+    if (got) {
+      if (typeof got === 'string') parts = got.split(/,(?=[^;]+?=)/);
+      else if (typeof got.length === 'number') parts = got;
+    }
+  } catch (e) { parts = []; }
+  if (!parts.length) {
+    try {
+      var map = headers.map || headers._headers || null;
+      var raw = map ? (map['set-cookie'] || map['Set-Cookie']) : null;
+      if (raw) parts = typeof raw.length === 'number' ? raw : [String(raw)];
+    } catch (e2) { parts = []; }
+  }
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var one = String(parts[i]).split(';')[0];
+    if (one && one.indexOf('=') !== -1 && out.indexOf(one) === -1) out.push(one);
+  }
+  return out.length ? out.join('; ') : null;
+}
+
+/** Genel istek. Yanit {status, body, headers, finalUrl}; 5xx/429/ag hatasinda tekrar dener. */
+function siteGet(url, options, attemptNo) {
+  var opts = options || {};
+  var n = attemptNo || 0;
+  return throttle().then(function () {
+    var reqHeaders = Object.assign(
+      baseHeaders(opts.referer, opts.accept, !!opts.body),
+      opts.extraHeaders || {}
+    );
+    if (String(url).indexOf(BASE) === 0 && _siteCookie) reqHeaders['Cookie'] = _siteCookie;
+    return fetch(url, {
+      method: opts.method || 'GET',
+      headers: reqHeaders,
+      body: opts.body,
+    }).then(function (res) {
+      if (String(url).indexOf(BASE) === 0) {
+        var got = cookieFromHeaders(res.headers);
+        if (got) _siteCookie = mergeCookies(_siteCookie, got);
+      }
+      return res.text().then(function (body) {
+        return { status: res.status, body: body, headers: res.headers, finalUrl: res.url || url };
+      });
+    });
+  }).then(function (r) {
+    // 403 CF kesin engelidir; 1 kez tekrar, sonra vazgec (uzun kilitlenmeyi onler)
+    if (n < (r.status === 403 ? 1 : 2) && (r.status === 403 || r.status === 429 || r.status >= 500)) {
+      return sleep(800 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
+    }
+    return r;
+  }).catch(function (err) {
+    if (n < 2) {
+      return sleep(600 * (n + 1)).then(function () { return siteGet(url, opts, n + 1); });
+    }
+    throw err;
+  });
+}
+
+function getPage(url, options) {
+  return siteGet(url, options).then(function (r) {
+    if (r.status !== 200) throw new Error('Sayfa ' + r.status + ': ' + url);
+    return r.body;
+  });
+}
+
+function getJson(url, options) {
+  var opts = Object.assign({ accept: 'application/json, text/plain, */*' }, options || {});
+  return siteGet(url, opts).then(function (r) {
+    if (r.status !== 200) throw new Error('JSON ' + r.status + ': ' + url);
+    try {
+      return JSON.parse(r.body);
+    } catch (e) {
+      throw new Error('JSON cozumleme hatasi: ' + url);
+    }
+  });
+}
+
+// ==========================================================================================
+// 5) Arama: /ara?q= kartlari -> listing sayfalarindan istemci tarafi filtre
+// ==========================================================================================
+
+/** HTML'deki /dizi/<slug> kartlarini cikarir (aria-label, img alt, slug). */
+function parseDiziCards(html) {
+  var out = [];
+  var seen = {};
+  var aRe = /<a\b[^>]*href\s*=\s*(?:"(\/dizi\/[^"#?]+)"|'(\/dizi\/[^"#?]+)')[^>]*>/gi;
+  var m;
+  while ((m = aRe.exec(html))) {
+    var href = (m[1] || m[2] || '').replace(/\/+$/, '');
+    var sm = SERIES_HREF_RE.exec(href);
+    if (!sm) continue;
+    var slug = sm[1];
+    if (slug === 'dizi' || seen[slug]) continue;
+    seen[slug] = true;
+    var tagEnd = html.indexOf('>', m.index);
+    var tail = html.substring(m.index, tagEnd < 0 ? m.index + 600 : tagEnd + 500);
+    var label = attrOf(tail, 'aria-label');
+    var alt = /<img\b[^>]*>/i.exec(tail);
+    var altTitle = alt ? attrOf(alt[0], 'alt') : null;
+    var title = label ? label.split(',')[0] : null;
+    if (!title && altTitle) title = altTitle.replace(/\s*izle\s*$/i, '');
+    if (!title) title = slugToTitle(slug);
+    title = decodeEntities(String(title).trim());
+    var poster = alt ? attrOf(alt[0], 'src') : null;
+    if (poster && poster.indexOf('//') === 0) poster = 'https:' + poster;
+    out.push({ slug: slug, title: title, url: '/dizi/' + slug, poster: poster || null, year: null, type: 'tv' });
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+function searchViaAra(query) {
+  var enc = encodeURIComponent(query);
+  return getPage(BASE + '/ara?q=' + enc, { referer: BASE + '/' })
+    .then(parseDiziCards)
+    .catch(function () { return []; });
+}
+
+function searchViaListing(query) {
+  var nq = normalizeForCompare(query);
+  if (!nq) return Promise.resolve([]);
+  var tasks = [BASE + '/'].concat(LISTING_PATHS.map(function (p) { return BASE + p; })).map(function (u) {
+    return getPage(u, { referer: BASE + '/' }).then(parseDiziCards).catch(function () { return []; });
+  });
+  return Promise.all(tasks).then(function (groups) {
+    var seen = {};
+    var out = [];
+    for (var g = 0; g < groups.length; g++) {
+      var items = groups[g];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (seen[it.slug]) continue;
+        var nt = normalizeForCompare(it.title);
+        var ns = normalizeForCompare(it.slug);
+        if (nt.indexOf(nq) !== -1 || ns.indexOf(nq) !== -1 || nq.indexOf(ns) !== -1) {
+          seen[it.slug] = true;
+          out.push(it);
+        }
+      }
+    }
+    return out;
+  });
+}
+
+function siteSearch(query) {
+  return searchViaAra(query).then(function (items) {
+    if (items.length) return { source: 'ara', items: items };
+    return searchViaListing(query).then(function (items2) {
+      return { source: 'listing', items: items2 };
+    });
+  });
+}
+
+// ==========================================================================================
+// 6) Dizi + bolum verisi
+// ==========================================================================================
+
+function parseJsonLdBlocks(html) {
+  var out = [];
+  var re = /<script[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  var m;
+  while ((m = re.exec(html))) {
+    var raw = m[1].trim().replace(/^\/\*[\s\S]*?\*\//, '');
+    try {
+      var j = JSON.parse(raw);
+      if (j && typeof j === 'object') {
+        if (j['@graph']) { for (var i = 0; i < j['@graph'].length; i++) out.push(j['@graph'][i]); }
+        else out.push(j);
+      }
+    } catch (e) { /* bozuk ld+json */ }
+  }
+  return out;
+}
+
+/** Dizi sayfasindan {title, poster, year, episodes:[{s,e,path}]} cikarir. */
+function parseSeriesPage(html, slug) {
+  var payload = unescapeHtmlPayload(html);
+
+  var title = null;
+  var mOg = /<meta[^>]+property\s*=\s*["']og:title["'][^>]*>/i.exec(html);
+  if (mOg) title = attrOf(mOg[0], 'content');
+  if (!title) {
+    var mH1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+    if (mH1) title = decodeEntities(mH1[1].replace(/<[^>]+>/g, '')).trim();
+  }
+  if (title) title = title.replace(/\s*izle\s*$/i, '').split('|')[0].trim();
+
+  var poster = null;
+  var mImg = /<meta[^>]+property\s*=\s*["']og:image["'][^>]*>/i.exec(html);
+  if (mImg) poster = attrOf(mImg[0], 'content');
+
+  var year = null;
+  var ldBlocks = parseJsonLdBlocks(html);
+  for (var i = 0; i < ldBlocks.length; i++) {
+    var x = ldBlocks[i];
+    var dp = x && (x.datePublished || (x.createdAt && x.datePublished));
+    if (dp) { year = toInt(String(dp).substring(0, 4)); break; }
+  }
+
+  var episodes = [];
+  var seen = {};
+  EPISODE_PATH_RE.lastIndex = 0;
+  var em;
+  while ((em = EPISODE_PATH_RE.exec(payload))) {
+    var s = toInt(em[2]);
+    var e = toInt(em[3]);
+    var path = em[0].replace(/\/+$/, '');
+    var key = s + 'x' + e;
+    if (!s || !e || seen[key]) continue;
+    seen[key] = true;
+    episodes.push({ season: s, number: e, path: '/' + path });
+  }
+  // yedek: ham HTML'deki a[href*='-sezon-'] baglantilari
+  if (!episodes.length) {
+    var aRe = /<a\b[^>]*href\s*=\s*(?:"([^"]*-sezon-\d+-bolum[^"]*)"|'([^']*-sezon-\d+-bolum[^']*)')/gi;
+    while ((em = aRe.exec(payload))) {
+      var href = (em[1] || em[2] || '').split('?')[0].replace(/\/+$/, '');
+      var hm = /([a-z0-9\-]+?)-(\d+)-sezon-(\d+)-bolum/i.exec(href);
+      if (!hm) continue;
+      var s2 = toInt(hm[2]), e2 = toInt(hm[3]);
+      var key2 = s2 + 'x' + e2;
+      if (!s2 || !e2 || seen[key2]) continue;
+      seen[key2] = true;
+      episodes.push({ season: s2, number: e2, path: href.indexOf('/') === 0 ? href : '/' + href });
+    }
+  }
+  episodes.sort(function (a, b) { return a.season - b.season || a.number - b.number; });
+
+  return { title: title || slugToTitle(slug), poster: poster, year: year, slug: slug, episodes: episodes };
+}
+
+function getSeriesData(seriesUrlOrSlug) {
+  var slug = String(seriesUrlOrSlug).replace(/^.*\/dizi\//, '').replace(/\/+$/, '');
+  return getPage(BASE + '/dizi/' + slug, { referer: BASE + '/' })
+    .then(function (html) { return parseSeriesPage(html, slug); });
+}
+
+/** S/E icin bolum yolunu bulur; listede yoksa kalip yolu uretir. */
+function findEpisodePath(series, s, e) {
+  var eps = (series && series.episodes) || [];
+  for (var i = 0; i < eps.length; i++) {
+    if (eps[i].season === s && eps[i].number === e) return eps[i].path;
+  }
+  return '/' + series.slug + '-' + s + '-sezon-' + e + '-bolum';
+}
+
+// ==========================================================================================
+// 7) Pichive/NextPlayer (iframe.php) cozumleyicisi
+// ==========================================================================================
+
+/** window.NP_CONFIG JSON'unu cikarir; hem JS string atamasi hem object literal desteklenir. */
+function extractConfigJson(html, marker) {
+  html = String(html || '');
+  var idx = html.indexOf(marker);
+  if (idx < 0) return null;
+  // 1) window.NP_CONFIG = "....json...." (JS string atamasi)
+  var strM = /=\s*"((?:[^"\\]|\\.)*)"/.exec(html.substring(idx, idx + 200000));
+  if (strM) {
+    var unescaped = strM[1].split('\\"').join('"').split('\\\\').join('\\');
+    try {
+      var js = JSON.parse(unescaped);
+      if (js && typeof js === 'object') return js;
+    } catch (e1) { /* object literal deneriz */ }
+  }
+  // 2) window.NP_CONFIG = {...} (object literal, brace-matching)
+  var start = html.indexOf('{', idx);
+  if (start < 0) return null;
+  var depth = 0;
+  var inStr = false;
+  var esc = false;
+  var end = -1;
+  for (var i = start; i < html.length; i++) {
+    var ch = html.charAt(i);
+    if (esc) { esc = false; continue; }
+    if (inStr) {
+      if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return null;
+  try {
+    return JSON.parse(html.substring(start, end + 1));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Master m3u8'i dogrular, varyantlardan kalite etiketi uretir. */
+function fetchMasterInfo(masterUrl, referer, origin) {
+  var h = { 'User-Agent': USER_AGENT, 'Referer': referer, 'Origin': origin, 'Accept': '*/*' };
+  return siteGet(masterUrl, { referer: referer, accept: '*/*', extraHeaders: h }).then(function (res) {
+    if (res.status !== 200 || !res.body || (res.body.indexOf('#EXTM3U') === -1 && res.body.indexOf('#EXTINF') === -1)) {
+      return { ok: false, quality: null, variants: [] };
+    }
+    var lines = res.body.split(/\r?\n/);
+    var variants = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].indexOf('#EXT-X-STREAM-INF') !== 0) continue;
+      var resM = /RESOLUTION=(\d+)x(\d+)/.exec(lines[i]);
+      var next = (lines[i + 1] || '').replace(/^\s+|\s+$/g, '');
+      if (resM && next && next.indexOf('#') !== 0) {
+        variants.push({ url: absolutize(next, masterUrl), height: parseInt(resM[2], 10), quality: resM[2] + 'p' });
+      }
+    }
+    var maxH = null;
+    for (var v = 0; v < variants.length; v++) {
+      if (variants[v].height && (maxH === null || variants[v].height > maxH)) maxH = variants[v].height;
+    }
+    return { ok: true, quality: maxH ? maxH + 'p' : 'HLS', variants: variants };
+  }).catch(function () {
+    return { ok: false, quality: null, variants: [] };
+  });
+}
+
+/** iframe.php?v= URL'sini NP_CONFIG uzerinden cozer. */
+function resolvePichive(iframeUrl, refererPage) {
+  var origin = originOf(iframeUrl);
+  var result = { ok: false, provider: 'Pichive', streams: [], subtitles: [], error: null, triedSuffixes: [] };
+
+  return siteGet(iframeUrl, {
+    referer: refererPage || BASE + '/',
+    accept: 'text/html,application/xhtml+xml,*/*',
+    extraHeaders: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' }
+  }).then(function (res) {
+    if (res.status !== 200 || !res.body) throw new Error('iframe ' + res.status);
+    var html = res.body;
+    var config = extractConfigJson(html, 'NP_CONFIG') || extractConfigJson(html, 'sources');
+    if (!config) throw new Error('NP_CONFIG bulunamadi');
+
+    var gateN = config.gate && config.gate.n ? String(config.gate.n) : '';
+    var constant = gateConstantFromHtml(html);
+    var suffix = '';
+    if (gateN) {
+      var nonce = solveGateNew(gateN, constant);
+      if (!nonce) nonce = solveGateLegacy(gateN);
+      if (nonce) { suffix = '&p=' + nonce; result.triedSuffixes.push(nonce); }
+    }
+
+    var masterList = [];
+    var srcs = config.sources || [];
+    for (var i = 0; i < srcs.length; i++) {
+      var sc = srcs[i] || {};
+      if (sc.trailer) continue;
+      var master = String(sc.master || '').trim();
+      if (!master) continue;
+      masterList.push({ master: master + suffix, label: String(sc.title || 'Dizilla').trim() || 'Dizilla' });
+    }
+
+    var subs = [];
+    var sArr = config.subtitles || [];
+    for (var j = 0; j < sArr.length; j++) {
+      var sb = sArr[j] || {};
+      var sUrl = String(sb.url || '').trim();
+      if (!sUrl) continue;
+      if (sUrl.indexOf('http') !== 0) sUrl = absolutize(sUrl, origin + '/');
+      subs.push({ url: sUrl + suffix, lang: String(sb.lang || 'tr'), label: String(sb.label || sb.lang || 'Turkce') });
+    }
+    result.subtitles = subs;
+
+    var idx = 0;
+    function nextMaster() {
+      if (idx >= masterList.length) return Promise.resolve(null);
+      var cand = masterList[idx++];
+      return fetchMasterInfo(cand.master, iframeUrl, origin).then(function (info) {
+        if (info.ok) {
+          cand.quality = info.quality;
+          cand.variants = info.variants;
+          return cand;
+        }
+        return nextMaster();
+      });
+    }
+    return nextMaster().then(function (good) {
+      if (!good) {
+        // dogrulama basarisizsa yine de ilk master'i sun (app tarafinda bir kez daha denenir)
+        if (masterList.length) {
+          result.ok = true;
+          result.streams = masterList.map(function (mm) { return { url: mm.master, label: mm.label, quality: 'HLS' }; });
+          result.error = 'Master dogrulanamadi (ag engli olabilir); dogrulanmamis master sunuldu';
+        } else {
+          result.error = 'NP_CONFIG icinde master kaynak yok';
+        }
+        return result;
+      }
+      result.ok = true;
+      result.streams = masterList.map(function (mm) {
+        return { url: mm.master, label: mm.label, quality: mm.master === good.master ? good.quality : 'HLS' };
+      });
+      return result;
+    });
+  }).catch(function (e) {
+    result.error = e && e.message ? e.message : String(e);
+    return result;
+  });
+}
+
+// ==========================================================================================
+// 8) ContentX ailesi (contentx.me/hotlinger/playru/pichive.online) cozumleyicisi
+// ==========================================================================================
+
+function resolveContentX(embedUrl, refererPage) {
+  var origin = originOf(embedUrl);
+  var famM = CONTENTX_HOST_RE.exec(originOf(embedUrl).replace(/^https?:\/\//, ''));
+  var provider = famM && famM[1] ? String(famM[1]).split('.')[0] : 'ContentX';
+  var result = { ok: false, provider: provider.charAt(0).toUpperCase() + provider.slice(1), streams: [], subtitles: [], error: null };
+  if (provider.indexOf('hotlinger') === 0) result.provider = 'Hotlinger';
+  if (provider.indexOf('playru') === 0) result.provider = 'PlayRu';
+  if (provider.indexOf('contentx') === 0) result.provider = 'ContentX';
+  if (provider.indexOf('pichive') === 0) result.provider = 'Pichive';
+
+  return siteGet(embedUrl, {
+    referer: refererPage || BASE + '/',
+    accept: 'text/html,application/xhtml+xml,*/*',
+    extraHeaders: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' }
+  }).then(function (res) {
+    if (res.status !== 200 || !res.body) throw new Error('embed ' + res.status);
+    var html = res.body;
+    var idM = /window\.openPlayer\('([^']+)'/i.exec(html) || /openPlayer\("([^"]+)"/i.exec(html);
+    if (!idM) throw new Error('openPlayer id bulunamadi');
+    var vidId = idM[1];
+
+    // altyazilar (embed sayfasindan)
+    var subs = [];
+    var subRe = /"file":"([^"]+)","label":"([^"]+)"/g;
+    var sm;
+    var seenSub = {};
+    while ((sm = subRe.exec(html))) {
+      var f = sm[1].replace(/\\/g, '');
+      if (seenSub[f]) continue;
+      seenSub[f] = true;
+      subs.push({ url: absolutize(f, embedUrl), lang: 'tr', label: decodeEntities(sm[2]) });
+    }
+    result.subtitles = subs;
+
+    function fetchSource(id) {
+      return siteGet(origin + '/source2.php?v=' + encodeURIComponent(id), {
+        referer: refererPage || BASE + '/',
+        accept: 'application/json, text/plain, */*',
+        extraHeaders: { 'x-requested-with': 'XMLHttpRequest', 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'cross-site' }
+      }).then(function (r2) {
+        if (r2.status !== 200 || !r2.body) return null;
+        var fm = /"file":"([^"]+)"/.exec(r2.body);
+        return fm ? fm[1].replace(/\\/g, '') : null;
+      });
+    }
+
+    return fetchSource(vidId).then(function (hls) {
+      if (hls) result.streams.push({ url: hls, label: result.provider, quality: 'HLS' });
+      // Turkce dublaj kaynagi
+      var dubM = /,\s*'([^']+)'\s*,\s*['"]T[uü]rk[cç]e['"]/.exec(html);
+      if (dubM && dubM[1] !== vidId) {
+        return fetchSource(dubM[1]).then(function (hls2) {
+          if (hls2) result.streams.push({ url: hls2, label: result.provider + ' Türkçe Dublaj', quality: 'HLS' });
+          return result;
+        });
+      }
+      return result;
+    }).then(function () {
+      if (!result.streams.length) result.error = 'source2.php akis uretmedi';
+      else result.ok = true;
+      return result;
+    });
+  }).catch(function (e) {
+    result.error = e && e.message ? e.message : String(e);
+    return result;
+  });
+}
+
+// ==========================================================================================
+// 9) TMDB/Cinemeta metadata + sik eslesme
+// ==========================================================================================
 
 function fetchTmdbMeta(id, mediaType) {
   var type = mediaType === 'movie' ? 'movie' : 'tv';
@@ -663,11 +838,7 @@ function fetchTmdbMeta(id, mediaType) {
     if (j.original_name) names.push(j.original_name);
     if (j.original_title) names.push(j.original_title);
     var date = j.first_air_date || j.release_date || '';
-    return {
-      names: names,
-      year: parseInt(String(date).substring(0, 4), 10) || null,
-      type: type
-    };
+    return { names: names, year: parseInt(String(date).substring(0, 4), 10) || null, type: type };
   });
 }
 
@@ -709,7 +880,47 @@ function fetchCinemetaMeta(id, mediaType) {
   return tryType();
 }
 
-/** TMDB/IMDB id -> site kart eslesmesi (ad sirasiyla arama + yil kapisi). */
+/**
+ * Arama sonucu icinden en iyi eslesmeyi secer. Yil yalnizca her iki tarafta da
+ * biliniyorsa kapı olarak uygulanir (arama kartlarinda yil verisi yoktur).
+ */
+function pickBestMatch(items, names, year, wantType) {
+  var best = null;
+  var bestScore = 0;
+  for (var i = 0; i < (items || []).length; i++) {
+    var it = items[i];
+    if (!it || !it.title || !it.url) continue;
+    var itYear = toInt(it.year);
+    var yearKnown = !!year && !!itYear;
+    if (yearKnown && Math.abs(itYear - year) > 1) continue;
+    var nameScore = 0;
+    var itNorm = normalizeForCompare(it.title);
+    for (var j = 0; j < names.length; j++) {
+      if (!names[j]) continue;
+      var nb = normalizeForCompare(names[j]);
+      var eq = itNorm === nb;
+      var pfxOk = commonPrefixLen(itNorm, nb) >= 10;
+      var sim = (yearKnown && itYear !== year) ? 0 : diceSimilarity(it.title, names[j]);
+      var cand;
+      if (eq) cand = 85;
+      else if (pfxOk) cand = Math.max(75, sim * 0.85);
+      else if (nb.length >= 6 && itNorm.indexOf(nb) !== -1) cand = 75;
+      else if (itNorm.length >= 6 && nb.indexOf(itNorm) !== -1) cand = 75;
+      else cand = sim * 0.85;
+      if (cand > nameScore) nameScore = cand;
+    }
+    var score = nameScore;
+    if (yearKnown) score += (itYear === year) ? 15 : 8;
+    if (wantType !== 'movie' && it.type !== 'movie') score += 5;
+    if (score > bestScore) {
+      bestScore = score;
+      best = it;
+    }
+  }
+  return bestScore >= 60 ? best : null;
+}
+
+/** TMDB/IMDB id -> site kart eslesmesi (ad sirasiyla arama). */
 function resolveItem(id, mediaType) {
   var isImdb = typeof id === 'string' && id.indexOf('tt') === 0;
   var metaTask = isImdb
@@ -744,428 +955,28 @@ function resolveItem(id, mediaType) {
 }
 
 // ==========================================================================================
-// 8) Dizi + bolum verisi (flight + JSON-LD)
-// ==========================================================================================
-
-/** Dizi detay sayfasindan metadata + bolum listesi (S/E -> url). */
-function getSeriesData(seriesPath) {
-  var path = toSitePath(seriesPath);
-  return getPage(BASE + path, { referer: BASE + '/' }).then(function (html) {
-    var flight = parseFlight(html);
-    var raw = pickJsonObject(flight, [
-      ['"genreLinks"', '"seasonCount"'],
-      ['"seasonCount"', '"episodes"'],
-      ['"episodes"', '"slug"'],
-      ['"genreLinks"']
-    ]) || {};
-
-    var jsonLd = parseJsonLd(html);
-    var ldMain = {};
-    for (var i = 0; i < jsonLd.length; i++) {
-      var x = jsonLd[i];
-      if (x && (x['@type'] === 'TVSeries' || x['@type'] === 'TVEpisode')) {
-        ldMain = x;
-        if (x.containsSeason) break;
-      }
-    }
-
-    var eps = [];
-    var seen = {};
-    function addEpisode(season, number, url, title) {
-      var sNum = toInt(season) || 1;
-      var eNum = toInt(number);
-      if (!eNum || !url) return;
-      var key = sNum + 'x' + eNum;
-      if (seen[key]) return;
-      seen[key] = true;
-      eps.push({ season: sNum, number: eNum, url: toSitePath(url), title: title || null });
-    }
-
-    var rawEps = raw.episodes || [];
-    for (var k = 0; k < rawEps.length; k++) {
-      var e = rawEps[k] || {};
-      addEpisode(e.s || e.season || 1, e.n || e.number || e.episode, e.url, e.title);
-    }
-
-    var containsSeason = ldMain.containsSeason || [];
-    for (var sn = 0; sn < containsSeason.length; sn++) {
-      var season = containsSeason[sn] || {};
-      var sNum2 = season.seasonNumber != null ? season.seasonNumber : null;
-      var seasonEps = season.episode || [];
-      for (var en = 0; en < seasonEps.length; en++) {
-        var ep = seasonEps[en] || {};
-        addEpisode(sNum2, ep.episodeNumber, ep.url, ep.name);
-      }
-    }
-
-    var slug = raw.slug || String(path).replace(/^\/dizi\//, '').replace(/\/+$/, '');
-    var year = raw.year != null ? toInt(raw.year)
-      : (ldMain.datePublished ? toInt(String(ldMain.datePublished).substring(0, 4)) : null);
-
-    return {
-      title: raw.title || ldMain.name || null,
-      originalTitle: raw.originalTitle || null,
-      year: year,
-      slug: slug,
-      path: raw.path ? toSitePath(raw.path) : path,
-      episodes: eps,
-      seasonCount: raw.seasonCount != null ? toInt(raw.seasonCount) : (ldMain.numberOfSeasons != null ? toInt(ldMain.numberOfSeasons) : null)
-    };
-  });
-}
-
-/** S/E icin bolum yolunu bulur; flight'da yoksa dizilla URL kalibindan uretir. */
-function findEpisodePath(series, s, e) {
-  var eps = (series && series.episodes) || [];
-  for (var i = 0; i < eps.length; i++) {
-    if (eps[i].season === s && eps[i].number === e) return eps[i].url;
-  }
-  return '/' + series.slug + '-' + s + '-sezon-' + e + '-bolum';
-}
-
-/** Bolum sayfasindan oynatici kaynaklarini (sources) cikarir. */
-function getEpisodeData(epPath) {
-  var path = toSitePath(epPath);
-  return getPage(BASE + path, { referer: BASE + '/' }).then(function (html) {
-    var flight = parseFlight(html);
-    var player = pickJsonObject(flight, [
-      ['"sources"', '"hosts"'],
-      ['"sources"', '"gate"'],
-      ['"sources"']
-    ]) || {};
-
-    var sources = [];
-    var srcList = player.sources || [];
-    for (var i = 0; i < srcList.length; i++) {
-      var s = srcList[i] || {};
-      if (!s.src) continue;
-      sources.push({
-        key: s.key || null,
-        lang: s.lang || null,
-        langLabel: s.langLabel || null,
-        quality: s.quality || null,
-        name: s.name || null,
-        trailer: !!s.trailer,
-        embed: absolutize(s.src, BASE + '/')
-      });
-    }
-
-    var gate = player.gate || {};
-    var blocked = gate && gate.kind && gate.kind !== 'play'
-      ? { kind: gate.kind, text: player.gateText || null }
-      : null;
-
-    return {
-      path: path,
-      url: BASE + path,
-      title: player.ep ? (player.ep.heading || null) : null,
-      season: player.ep ? (player.ep.season != null ? player.ep.season : null) : null,
-      episode: player.ep ? (player.ep.episode != null ? player.ep.episode : null) : null,
-      hosts: player.hosts || [],
-      sources: sources,
-      blocked: blocked
-    };
-  });
-}
-
-// ==========================================================================================
-// 9) Video cozumleyici: embed sayfasi -> HLS/MP4
-// ==========================================================================================
-
-/** Metindeki escape'leri (\/, \u002f, ...) duz metne cevirir. */
-function normalizeEscape(text) {
-  var t = String(text || '');
-  t = t.split('\\/').join('/');
-  t = t.split('\\u002F').join('/').split('\\u002f').join('/');
-  t = t.split('\\u003A').join(':').split('\\u003a').join(':');
-  t = t.split('\\x2F').join('/').split('\\x2f').join('/');
-  t = t.split('\\u0026').join('&');
-  t = t.split('\\u0022').join('"');
-  return t;
-}
-
-var STREAM_PATTERNS = [
-  { type: 'hls', re: /https?:\/\/[^"'\s<>]+?\.m3u8(?:[^"'\s<>]*)?/g },
-  { type: 'dash', re: /https?:\/\/[^"'\s<>]+?\.mpd(?:[^"'\s<>]*)?/g },
-  { type: 'mp4', re: /https?:\/\/[^"'\s<>]+?\.(?:mp4|m4v|webm)(?:[^"'\s<>]*)?/g }
-];
-
-var JSON_STREAM_KEYS = [
-  /["']file["']\s*:\s*["']([^"']{6,}?)["']/g,
-  /["']src["']\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /["']hls["']\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /["']dash["']\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /["']playlist["']\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /["']url["']\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /file\s*:\s*["'](https?:[^"']{6,}?)["']/g,
-  /sources\s*:\s*\[([^\]]{4,})\]/g
-];
-
-function collectStreams(text, out) {
-  var p, m, k;
-  for (var i = 0; i < STREAM_PATTERNS.length; i++) {
-    p = STREAM_PATTERNS[i];
-    p.re.lastIndex = 0;
-    while ((m = p.re.exec(text))) out.push({ url: m[0], type: p.type, via: 'regex' });
-  }
-  for (var j = 0; j < JSON_STREAM_KEYS.length; j++) {
-    var re = JSON_STREAM_KEYS[j];
-    re.lastIndex = 0;
-    while ((m = re.exec(text))) {
-      var raw = m[1] || m[0];
-      var urls = String(raw).match(/https?:\/\/[^"'\s<>\]}]+/g) || [];
-      for (k = 0; k < urls.length; k++) {
-        out.push({ url: urls[k], type: detectType(urls[k]), via: 'json-key' });
-      }
-    }
-  }
-}
-
-/** Bir HTML/JS govdesinden tum aday video URL'lerini cikarir (ES5). */
-function extractStreams(text) {
-  var out = [];
-  if (!text) return out;
-  var normalized = normalizeEscape(text);
-  collectStreams(normalized, out);
-
-  // base64 blob'lar (ilk 60 aday)
-  var b64Re = /["']([A-Za-z0-9+\/]{24,}={0,2})["']/g;
-  var blob;
-  var blobCount = 0;
-  while ((blob = b64Re.exec(normalized)) && blobCount < 60) {
-    blobCount++;
-    try {
-      var plain = bytesToUtf8(b64ToBytes(blob[1]));
-      if (/https?:|m3u8|\.mp4/.test(plain)) collectStreams(normalizeEscape(plain), out);
-    } catch (e) { /* gecersiz base64 */ }
-  }
-
-  // ["a","b","c"].join('') kalibi (ilk 120 aday)
-  var arrRe = /\[["'\s]{0,60}?(?:https?:\/\/|[A-Za-z0-9_-]{2,8})[^\]]{0,400}?\]/g;
-  var arr;
-  var arrCount = 0;
-  while ((arr = arrRe.exec(normalized)) && arrCount < 120) {
-    arrCount++;
-    var parts = String(arr[0]).match(/["']([^"']{1,200})["']/g) || [];
-    if (parts.length > 1) {
-      var values = [];
-      for (var v = 0; v < parts.length; v++) values.push(parts[v].substring(1, parts[v].length - 1));
-      var seps = ['', '/'];
-      for (var si = 0; si < seps.length; si++) {
-        var joined = values.join(seps[si]);
-        if (/https?:|m3u8|\.mp4/.test(joined)) collectStreams(joined, out);
-      }
-      for (var vi = 0; vi < values.length; vi++) {
-        if (/^https?:/i.test(values[vi])) collectStreams(values[vi], out);
-      }
-    }
-  }
-
-  // string birlestirme zinciri: "https://" + "cdn" + ".com/x.m3u8"
-  var concat = normalized;
-  var concatRe = /(["'][^"'\n]{1,200}["'])\s*\+\s*(["'][^"'\n]{1,200}["'])/g;
-  for (var pass = 0; pass < 6; pass++) {
-    var next = concat.replace(concatRe, function (mm, a, b) {
-      var av = a.substring(1, a.length - 1);
-      var bv = b.substring(1, b.length - 1);
-      var merged = av + bv;
-      return (/https?:|m3u8|\.mp4/.test(merged)) ? '"' + merged + '"' : mm;
-    });
-    if (next === concat) break;
-    concat = next;
-  }
-  if (concat !== normalized) collectStreams(concat, out);
-
-  // tekillestir
-  var seen = {};
-  var result = [];
-  for (var r = 0; r < out.length; r++) {
-    var item = out[r];
-    var url = String(item.url).split('&amp;').join('&').replace(/^\s+|\s+$/g, '');
-    if (!/^https?:\/\//i.test(url)) continue;
-    url = url.replace(/["'<>,\s]+$/, '');
-    if (seen[url]) continue;
-    seen[url] = true;
-    result.push({
-      url: url,
-      type: (item.type && item.type !== 'unknown') ? item.type : detectType(url),
-      via: item.via
-    });
-  }
-  return result;
-}
-
-/** Embed sayfasindaki API cagilarini (get.php vb.) yakalayip dener. */
-function tryApiCalls(html, baseUrl) {
-  var candidates = [];
-  var re = /(?:fetch|\.get|\.post|open|src)\s*\(?\s*["']([^"']*(?:get|api|player|source|stream)[^"']*)["']/gi;
-  var m;
-  while ((m = re.exec(html))) {
-    var u = m[1];
-    if (u.charAt(0) === '/' || u.indexOf('http') === 0) {
-      if (candidates.indexOf(u) === -1 && candidates.length < 12) candidates.push(u);
-    }
-  }
-  var found = [];
-  var idx = 0;
-  function next() {
-    if (idx >= candidates.length) return Promise.resolve(found);
-    var abs = absolutize(candidates[idx++], baseUrl);
-    if (!/^https?:/i.test(abs)) return next();
-    return siteGet(abs, {
-      referer: baseUrl,
-      accept: '*/*',
-      extraHeaders: { 'x-requested-with': 'XMLHttpRequest', 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'same-origin' }
-    }).then(function (res) {
-      if (res.status >= 200 && res.status < 300 && res.body) {
-        var streams = extractStreams(res.body);
-        for (var i = 0; i < streams.length; i++) {
-          streams[i].via = 'api:' + candidates[idx - 1];
-          found.push(streams[i]);
-        }
-      }
-      return next();
-    }).catch(function () { return next(); });
-  }
-  return Promise.resolve().then(next);
-}
-
-/** Master m3u8 icin kalite varyantlarini listeler. */
-function hlsVariants(m3u8Url, referer) {
-  return siteGet(m3u8Url, {
-    referer: referer || BASE + '/',
-    accept: 'application/vnd.apple.mpegurl,application/x-mpegurl,*/*'
-  }).then(function (res) {
-    if (res.status !== 200 || !res.body) return [];
-    var lines = res.body.split(/\r?\n/);
-    var out = [];
-    for (var i = 0; i < lines.length; i++) {
-      if (lines[i].indexOf('#EXT-X-STREAM-INF') !== 0) continue;
-      var attrs = lines[i];
-      var resM = /RESOLUTION=(\d+)x(\d+)/.exec(attrs);
-      var bwM = /BANDWIDTH=(\d+)/.exec(attrs);
-      var url = (lines[i + 1] || '').replace(/^\s+|\s+$/g, '');
-      if (!url) continue;
-      out.push({
-        url: absolutize(url, m3u8Url),
-        quality: resM ? resM[2] + 'p' : 'unknown',
-        height: resM ? parseInt(resM[2], 10) : null,
-        bandwidth: bwM ? parseInt(bwM[1], 10) : null,
-        type: 'hls'
-      });
-    }
-    return out;
-  }).catch(function () { return []; });
-}
-
-/**
- * Embed URL'sini gercek video kaynagina cevirir.
- * Adaylar: embed'in kendisi + ayni ?v= kimligiyle alternatif host'lar (site allowlist).
- * Donus: {ok, provider, embed, bestUrl, quality, streams, variants, resolvedFrom, error}
- */
-function resolveEmbed(embedUrl, refererPage, hosts, maxCandidates) {
-  var result = {
-    ok: false,
-    provider: providerOf(hostOf(embedUrl)),
-    embed: embedUrl,
-    bestUrl: null,
-    quality: null,
-    streams: [],
-    variants: [],
-    resolvedFrom: null,
-    candidates: [],
-    error: null
-  };
-
-  var candidates = [embedUrl];
-  var idM = /[?&]v=([^&]+)/.exec(embedUrl);
-  var pathM = /^https?:\/\/[^\/]+(\/[^?]*)/.exec(embedUrl);
-  if (idM && pathM && hosts && hosts.length) {
-    var vid;
-    try { vid = decodeURIComponent(idM[1]); } catch (e) { vid = idM[1]; }
-    for (var h = 0; h < hosts.length && candidates.length < (maxCandidates || 3); h++) {
-      var host = String(hosts[h] || '');
-      if (!host || host.indexOf('*.') === 0) continue;
-      var alt = 'https://' + host + pathM[1] + '?v=' + encodeURIComponent(vid);
-      if (candidates.indexOf(alt) === -1) candidates.push(alt);
-    }
-  }
-
-  var blocked = null;
-  var idx = 0;
-  function tryCand() {
-    if (idx >= candidates.length) {
-      result.error = blocked
-        ? 'Embed erisimi engellendi (HTTP ' + blocked + ' / Cloudflare WAF); TR IP veya proxy gerekebilir.'
-        : 'Embed sayfasinda MP4/M3U8/MPD bulunamadi (ya da erisilemedi).';
-      return Promise.resolve(result);
-    }
-    var cand = candidates[idx++];
-    return siteGet(cand, {
-      referer: refererPage || BASE + '/',
-      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      extraHeaders: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' }
-    }).then(function (res) {
-      result.candidates.push({ url: cand, status: res.status });
-      if (res.status === 403 || res.status === 451) { blocked = res.status; return tryCand(); }
-      if (res.status < 200 || res.status >= 300) return tryCand();
-      var streams = extractStreams(res.body);
-      if (streams.length) return streams;
-      return tryApiCalls(res.body, cand);
-    }).then(function (streams) {
-      if (streams && streams.length) {
-        result.ok = true;
-        result.streams = streams;
-        result.resolvedFrom = cand;
-        // en iyi aday: master/playlist adi gecen HLS > ilk HLS > MP4
-        var best = null;
-        for (var k = 0; k < streams.length; k++) {
-          var st = streams[k];
-          if (st.type === 'hls' && /master|playlist/i.test(st.url)) { best = st; break; }
-        }
-        if (!best) {
-          for (var k2 = 0; k2 < streams.length; k2++) {
-            if (streams[k2].type === 'hls') { best = streams[k2]; break; }
-          }
-        }
-        if (!best) {
-          for (var k3 = 0; k3 < streams.length; k3++) {
-            if (streams[k3].type === 'mp4') { best = streams[k3]; break; }
-          }
-        }
-        if (!best) best = streams[0];
-        result.bestUrl = best.url;
-        if (best.type !== 'hls') {
-          result.quality = best.type === 'mp4' ? 'MP4' : null;
-          return result;
-        }
-        return hlsVariants(best.url, refererPage || BASE + '/').then(function (variants) {
-          result.variants = variants;
-          if (variants.length) {
-            // en yuksek cozunurluklu varyantin etiketi (akis URL'si MASTER kalir)
-            var maxHeight = null;
-            for (var v = 0; v < variants.length; v++) {
-              if (variants[v].height && (maxHeight === null || variants[v].height > maxHeight)) {
-                maxHeight = variants[v].height;
-              }
-            }
-            if (maxHeight) result.quality = maxHeight + 'p';
-          }
-          return result;
-        });
-      }
-      return tryCand();
-    }).catch(function (e) {
-      result.candidates.push({ url: cand, error: e && e.message ? e.message : String(e) });
-      return tryCand();
-    });
-  }
-  return Promise.resolve().then(tryCand);
-}
-
-// ==========================================================================================
 // 10) Nuvio cikisi: getStreams
 // ==========================================================================================
+
+/** Bolum sayfasindan iframe/embed adaylarini cikarir. */
+function parseEpisodeEmbeds(html) {
+  var payload = unescapeHtmlPayload(html);
+  var np = [];
+  var seen = {};
+  IFRAME_RE.lastIndex = 0;
+  var m;
+  while ((m = IFRAME_RE.exec(payload))) {
+    var u = m[0];
+    if (!seen[u]) { seen[u] = true; np.push(u); }
+  }
+  var cx = [];
+  CONTENTX_URL_RE.lastIndex = 0;
+  while ((m = CONTENTX_URL_RE.exec(payload))) {
+    var u2 = m[0].replace(/\\u002F/gi, '/');
+    if (!seen[u2]) { seen[u2] = true; cx.push(u2); }
+  }
+  return { np: np, contentx: cx };
+}
 
 function getStreams(id, mediaType, season, episode) {
   var rid = Math.floor(Math.random() * 900000 + 100000);
@@ -1178,68 +989,72 @@ function getStreams(id, mediaType, season, episode) {
   return resolveItem(id, mediaType).then(function (item) {
     console.log(logPrefix + ' eslesme { title: ' + item.title + ', url: ' + item.url + ' }');
     return getSeriesData(item.url).then(function (series) {
-      var seriesTitle = item.title || series.title || '';
+      var seriesTitle = series.title || item.title || '';
       var epPath = findEpisodePath(series, s, e);
       console.log(logPrefix + ' bolum { S' + s + 'E' + e + ', url: ' + epPath + ' }');
-      return getEpisodeData(epPath).then(function (epData) {
-        if (epData.blocked) {
-          throw new Error('Icerik kapali (' + epData.blocked.kind + '): ' + (epData.blocked.text || ''));
+      return getPage(BASE + epPath, { referer: BASE + '/' }).then(function (html) {
+        var embeds = parseEpisodeEmbeds(html);
+        console.log(logPrefix + ' embedler { np: ' + embeds.np.length + ', contentx: ' + embeds.contentx.length + ' }');
+        if (!embeds.np.length && !embeds.contentx.length) {
+          throw new Error('Bolum sayfasinda oynatici bulunamadi: ' + epPath);
         }
-        var sources = [];
-        for (var i = 0; i < epData.sources.length; i++) {
-          if (!epData.sources[i].trailer) sources.push(epData.sources[i]);
-        }
-        if (!sources.length) throw new Error('Bolum sayfasinda embed kaynagi yok: ' + epPath);
 
-        // ayni embed URL'sini bir kez coz, sirali ilerle (throttle ile uyumlu)
-        var resolved = [];
+        var results = [];
         var cache = {};
-        var idx = 0;
-        function nextSource() {
-          if (idx >= sources.length) return Promise.resolve(resolved);
-          var src = sources[idx++];
-          if (cache[src.embed]) {
-            resolved.push({ src: src, res: cache[src.embed] });
-            return nextSource();
-          }
-          return resolveEmbed(src.embed, epData.url, epData.hosts).then(function (res) {
-            cache[src.embed] = res;
-            console.log(logPrefix + ' embed { ' + src.embed + ' -> ok:' + res.ok + (res.bestUrl ? ', ' + res.bestUrl : '') + (res.error ? ', hata: ' + res.error : '') + ' }');
-            resolved.push({ src: src, res: res });
-            return nextSource();
+        var queue = embeds.np.map(function (u) { return { kind: 'np', url: u }; })
+          .concat(embeds.contentx.map(function (u) { return { kind: 'cx', url: u }; }));
+        var qi = 0;
+        function nextEmbed() {
+          if (qi >= queue.length) return Promise.resolve(results);
+          var q = queue[qi++];
+          if (cache[q.url]) { results.push(cache[q.url]); return nextEmbed(); }
+          var task = q.kind === 'np'
+            ? resolvePichive(q.url, BASE + epPath)
+            : resolveContentX(q.url, BASE + epPath);
+          return task.then(function (res) {
+            res._embedUrl = q.url;
+            res._origin = originOf(q.url);
+            console.log(logPrefix + ' embed { ' + q.url + ' -> ok:' + res.ok + (res.streams.length ? ', ' + res.streams.length + ' akis' : '') + (res.error ? ', ' + res.error : '') + ' }');
+            cache[q.url] = res;
+            results.push(res);
+            return nextEmbed();
           }).catch(function () {
-            return nextSource();
+            return nextEmbed();
           });
         }
-        return nextSource().then(function (results) {
+
+        return nextEmbed().then(function (all) {
           var streams = [];
           var seenUrl = {};
-          for (var r = 0; r < results.length; r++) {
-            var src2 = results[r].src;
-            var res2 = results[r].res;
-            if (!res2.ok || !res2.bestUrl) continue;
-            if (seenUrl[res2.bestUrl]) continue;
-            seenUrl[res2.bestUrl] = true;
-            var langLabel = src2.langLabel || src2.lang || '';
-            var quality = res2.quality || 'HLS';
-            var epTitle = seriesTitle + ' ' + s + 'x' + (e < 10 ? '0' + e : e) + (langLabel ? ' (' + langLabel + ')' : '');
-            streams.push({
-              name: '⌜ Dizilla ⌟ | ' + (langLabel ? langLabel + ' | ' : '') + res2.provider + ' | ' + quality,
-              title: epTitle,
-              url: res2.bestUrl,
-              quality: quality,
-              size: 'Unknown',
-              headers: {
+          for (var r = 0; r < all.length; r++) {
+            var res = all[r];
+            for (var st = 0; st < res.streams.length; st++) {
+              var stItem = res.streams[st];
+              if (!stItem || !stItem.url || seenUrl[stItem.url]) continue;
+              seenUrl[stItem.url] = true;
+              var quality = stItem.quality || 'HLS';
+              var streamHeaders = {
                 'User-Agent': USER_AGENT,
-                'Referer': BASE + '/',
-              },
-              subtitles: [],
-            });
+                'Referer': res._embedUrl || BASE + '/',
+              };
+              if (res._origin) streamHeaders['Origin'] = res._origin;
+              streams.push({
+                name: '⌜ Dizilla ⌟ | ' + res.provider + (stItem.label ? ' | ' + stItem.label : '') + ' | ' + quality,
+                title: seriesTitle + ' ' + s + 'x' + (e < 10 ? '0' + e : e),
+                url: stItem.url,
+                quality: quality,
+                size: 'Unknown',
+                headers: streamHeaders,
+                subtitles: (res.subtitles || []).map(function (sb) {
+                  return { url: sb.url, lang: sb.lang || 'tr', label: sb.label || 'Turkce' };
+                }),
+              });
+            }
           }
           if (!streams.length) {
             var errMsg = 'Cozulebilir akis yok';
-            for (var c = 0; c < results.length; c++) {
-              if (results[c].res.error) { errMsg = results[c].res.error; break; }
+            for (var c = 0; c < all.length; c++) {
+              if (all[c].error) { errMsg = all[c].error; break; }
             }
             throw new Error(errMsg);
           }
@@ -1256,7 +1071,25 @@ function getStreams(id, mediaType, season, episode) {
   });
 }
 
-// Nuvio yerel scraper sozlesmesi
+// Nuvio yerel scraper sozlesmesi (test icin dahili yardimcilar da acilir)
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { getStreams: getStreams };
+  module.exports = {
+    getStreams: getStreams,
+    _internals: {
+      parseDiziCards: parseDiziCards,
+      parseSeriesPage: parseSeriesPage,
+      parseEpisodeEmbeds: parseEpisodeEmbeds,
+      extractConfigJson: extractConfigJson,
+      solveGateNew: solveGateNew,
+      solveGateLegacy: solveGateLegacy,
+      gateConstantFromHtml: gateConstantFromHtml,
+      sha256Bytes: sha256Bytes,
+      utf8Bytes: utf8Bytes,
+      resolvePichive: resolvePichive,
+      resolveContentX: resolveContentX,
+      pickBestMatch: pickBestMatch,
+      fetchMasterInfo: fetchMasterInfo,
+      normalizeForCompare: normalizeForCompare,
+    }
+  };
 }
