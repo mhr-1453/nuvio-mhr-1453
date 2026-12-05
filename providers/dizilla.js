@@ -10,12 +10,12 @@
 //   saglanmistir:
 //
 //   ARAMA
-//     1. /ara?q=<q>  -> a[href^='/dizi/'] kartlari (aria-label / img alt -> baslik)
+//     1. /ara?q=<q> sayfasindaki /dizi/ kartlari (aria-label / img alt -> baslik)
 //     2. /arsiv + /yabanci-dizi-izle + ana sayfa -> istemci tarafi filtre (fallback)
 //
 //   DIZI + BOLUM
 //     /dizi/<slug> sayfasinin HTML'indeki tum "-<S>-sezon-<E>-bolum" yollari regex ile
-//     cikarilir (JSON-LD/Next.js verisi dahil); yedek: a[href*='-sezon-'] baglantilari.
+//     cikarilir (JSON-LD/Next.js verisi dahil); yedek: a etiketi href ozeligi taramasi.
 //
 //   VIDEO ZINCIRI
 //     1. Bolum sayfasindaki /iframe.php?v=<id> iframe'leri (Pichive/NextPlayer):
@@ -613,7 +613,7 @@ function parseSeriesPage(html, slug) {
     seen[key] = true;
     episodes.push({ season: s, number: e, path: '/' + path });
   }
-  // yedek: ham HTML'deki aref*='-sezon-'] baglantilari
+  // yedek: ham HTML'deki bolum linkleri (a etiketi href ozeligi) taranir
   if (!episodes.length) {
     var aRe = /<a\b[^>]*href\s*=\s*(?:"([^"]*-sezon-\d+-bolum[^"]*)"|'([^']*-sezon-\d+-bolum[^']*)')/gi;
     while ((em = aRe.exec(payload))) {
