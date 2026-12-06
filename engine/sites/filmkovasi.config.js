@@ -1,6 +1,6 @@
 // ==========================================================================================
 // Filmkovasi (filmkovasi.co) - Nuvio motor site config'i
-// -----------------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------------------
 // Platform: WordPress + filmplus temasi. Sunucu tarafinda render edilir (kolay kazima).
 //   Arama    : GET /?s=<ad>            (WP standart; "film-arsivi" sayfasi da var)
 //   Detay    : /<slug>-izle[-N]/        (baslikta "Ad (YYYY) Izle | Filmkovasi..." yazar)
