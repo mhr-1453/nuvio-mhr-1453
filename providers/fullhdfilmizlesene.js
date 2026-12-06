@@ -33,6 +33,15 @@
 //   5) m3u8 master playlist: varyantlar (kalite) + EXT-X-MEDIA altyazi izleri;
 //      H.264 (avc1) codec'li varyant tercih edilir.
 //
+// v1.0.1 DEGISIKLIKLERI (yeni CLI scraper analiziyle):
+//   - .ajax-data[data-id] bloklari: bazen oynatici HTML'i scx yerine bu sifreli
+//     bloklardan gelir (base64(tersten) + tek bayt XOR, anahtar String(no)+"ajax").
+//     Bloklar cozulup icindeki iframe embed / dogrudan m3u8 adresleri kaynaga eklenir.
+//   - RapidVid embed 404/engel donerse ayni video kimligi farkli yol oneklerinde de
+//     durabilir: vx/vod/pt/fl/fastly adaylari sirayyla denenir.
+//   - Oynatici config'inin yeni anahtarlari (r, c) bilinmeyen alan olarak atlanir;
+//     jeton akisi (b, p, s, g) degismemistir.
+//
 // NOT: Site yalnizca FILM icerir (bolum/season yapisi yoktur); getStreams'in
 // season/episode parametreleri bu saglayicida kullanilmaz. RapidVid TR-only'dir;
 // kullanici TR IP ile erisir (Nuvio cihazi), sandbox testlerinde embed 404 doner.
@@ -148,140 +157,134 @@ function diceSimilarity(a, b) {
   var s1 = normalizeTitle(a);
   var s2 = normalizeTitle(b);
   if (s1 === s2) return 100;
-  if (s1.length < 2 || s2.length < 2) return 0;
-  var bigrams1 = {};
-  var count1 = 0;
-  for (var i = 0; i < s1.length - 1; i++) {
-    var g = s1.substring(i, i + 2);
-    bigrams1[g] = (bigrams1[g] || 0) + 1;
-    count1++;
+  if (!s1.length || !s2.length) return 0;
+  var g1 = s1.split(/[^a-z0-9]+/).filter(Boolean);
+  var g2 = s2.split(/[^a-z0-9]+/).filter(Boolean);
+  if (!g1.length || !g2.length) return 0;
+  var map2 = {};
+  for (var i = 0; i < g2.length; i++) map2[g2[i]] = (map2[g2[i]] || 0) + 1;
+  var hit = 0;
+  for (var j = 0; j < g1.length; j++) {
+    if (map2[g1[j]]) { hit++; map2[g1[j]]--; }
   }
-  var count2 = 0;
-  var hits = 0;
-  for (var j = 0; j < s2.length - 1; j++) {
-    var g2 = s2.substring(j, j + 2);
-    count2++;
-    if (bigrams1[g2]) { hits++; bigrams1[g2]--; }
-  }
-  return Math.round((2 * hits / (count1 + count2)) * 100);
+  return Math.round(200 * hit / (g1.length + g2.length));
 }
 
-/** Kok/relative URL'leri taban adresine baglar (URL sinifi yok). */
+/** Goreceli adresi mutlak adres yapar (URL sinifi olmadan). */
 function resolveUrl(base, rel) {
-  if (!rel) return rel;
-  var r = String(rel).replace('&amp;', '&');
-  if (r.indexOf('http://') === 0 || r.indexOf('https://') === 0) return r;
-  if (r.indexOf('//') === 0) return 'https:' + r;
+  var r = String(rel || '');
+  if (/^https?:\/\//i.test(r)) return r;
+  var b = String(base || '');
   if (r.charAt(0) === '/') {
-    var slash = base.indexOf('/', base.indexOf('://') + 3);
-    return (slash === -1 ? base : base.substring(0, slash)) + r;
+    var m = /^(https?:\/\/[^\/]+)/i.exec(b);
+    return m ? m[1] + r : r;
   }
-  var cut = base.lastIndexOf('/');
-  return base.substring(0, cut + 1) + r;
+  var cut = b.substring(0, b.lastIndexOf('/') + 1);
+  return cut + r;
 }
 
 // ==========================================================================================
 // 2) SAF KOD COZUCULER (Hermes icin Buffer/atob yerine)
 // ==========================================================================================
 
-var B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-var B64_LOOKUP = {};
 (function () {
-  for (var i = 0; i < B64_ALPHABET.length; i++) B64_LOOKUP[B64_ALPHABET.charAt(i)] = i;
+  // b64 tablosu modul yuklenirken bir kez kurulur
 })();
 
-/** Base64 metni -> bayt dizisi (url-safe karakterler once standartlastirilir). */
+var B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var B64_LOOKUP = {};
+(function initB64() {
+  for (var i = 0; i < B64_ALPHABET.length; i++) B64_LOOKUP[B64_ALPHABET.charAt(i)] = i;
+  B64_LOOKUP['-'] = 62; // urlsafe
+  B64_LOOKUP['_'] = 63; // urlsafe
+})();
+
 function b64Decode(str) {
-  var s = String(str || '').replace(new RegExp('[\\r\\n\\s]+', 'g'), '')
-    .replace(/-/g, '+').replace(/_/g, '/');
+  var s = String(str || '').replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  var padLen = (4 - (s.length % 4)) % 4;
+  for (var p = 0; p < padLen; p++) s += '=';
   var out = [];
-  var bits = 0;
-  var acc = 0;
+  var buf = 0, bits = 0;
   for (var i = 0; i < s.length; i++) {
     var ch = s.charAt(i);
     if (ch === '=') break;
     var v = B64_LOOKUP[ch];
-    if (typeof v === 'undefined') continue;
-    acc = (acc << 6) | v;
+    if (v === undefined) continue;
+    buf = (buf << 6) | v;
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      out.push((acc >> bits) & 0xFF);
+      out.push((buf >> bits) & 0xFF);
     }
   }
   return out;
 }
 
-/** UTF-8 metin -> bayt dizisi (b64Encode icin). */
 function utf8Bytes(str) {
   var out = [];
   var s = String(str || '');
   for (var i = 0; i < s.length; i++) {
-    var c = s.charCodeAt(i);
-    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
-      var c2 = s.charCodeAt(i + 1);
-      if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
-        var cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
-        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+    var code = s.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+      var lo = s.charCodeAt(i + 1);
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        code = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
         i++;
-        continue;
       }
     }
-    if (c < 0x80) out.push(c);
-    else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
-    else out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+    if (code < 0x80) out.push(code);
+    else if (code < 0x800) {
+      out.push(0xC0 | (code >> 6), 0x80 | (code & 63));
+    } else if (code < 0x10000) {
+      out.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+    } else {
+      out.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 63),
+        0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+    }
   }
   return out;
 }
 
-/** Metin -> base64 (dolgulu). */
 function b64Encode(str) {
   var bytes = utf8Bytes(str);
   var out = '';
-  var i;
-  for (i = 0; i + 2 < bytes.length; i += 3) {
-    var n1 = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out += B64_ALPHABET.charAt((n1 >> 18) & 63) + B64_ALPHABET.charAt((n1 >> 12) & 63) +
-      B64_ALPHABET.charAt((n1 >> 6) & 63) + B64_ALPHABET.charAt(n1 & 63);
-  }
-  var rem = bytes.length - i;
-  if (rem === 1) {
-    var n2 = bytes[i] << 16;
-    out += B64_ALPHABET.charAt((n2 >> 18) & 63) + B64_ALPHABET.charAt((n2 >> 12) & 63) + '==';
-  } else if (rem === 2) {
-    var n3 = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    out += B64_ALPHABET.charAt((n3 >> 18) & 63) + B64_ALPHABET.charAt((n3 >> 12) & 63) +
-      B64_ALPHABET.charAt((n3 >> 6) & 63) + '=';
+  for (var i = 0; i < bytes.length; i += 3) {
+    var b1 = bytes[i];
+    var b2 = i + 1 < bytes.length ? bytes[i + 1] : null;
+    var b3 = i + 2 < bytes.length ? bytes[i + 2] : null;
+    out += B64_ALPHABET.charAt(b1 >> 2);
+    out += B64_ALPHABET.charAt(((b1 & 3) << 4) | (b2 === null ? 0 : (b2 >> 4)));
+    out += b2 === null ? '=' : B64_ALPHABET.charAt(((b2 & 15) << 2) | (b3 === null ? 0 : (b3 >> 6)));
+    out += b3 === null ? '=' : B64_ALPHABET.charAt(b3 & 63);
   }
   return out;
 }
 
-/** Bayt dizisini UTF-8 olarak cozer (4 baytli karakterler dahil). */
 function utf8Decode(bytes) {
   var out = '';
-  var i = 0;
-  while (i < bytes.length) {
-    var b = bytes[i];
-    if (b < 0x80) {
-      out += String.fromCharCode(b);
-      i += 1;
-    } else if (b < 0xE0) {
-      out += String.fromCharCode(((b & 0x1F) << 6) | ((bytes[i + 1] || 0) & 0x3F));
-      i += 2;
-    } else if (b < 0xF0) {
-      out += String.fromCharCode(((b & 0x0F) << 12) | ((bytes[i + 1] || 0) & 0x3F) << 6 | ((bytes[i + 2] || 0) & 0x3F));
-      i += 3;
-    } else {
-      var cp = ((b & 0x07) << 18) | ((bytes[i + 1] || 0) & 0x3F) << 12 | ((bytes[i + 2] || 0) & 0x3F) << 6 | ((bytes[i + 3] || 0) & 0x3F);
-      cp -= 0x10000;
-      out += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+  var arr = bytes || [];
+  for (var i = 0; i < arr.length;) {
+    var b = arr[i];
+    var code = 0;
+    if (b < 0x80) { code = b; i += 1; }
+    else if ((b & 0xE0) === 0xC0) {
+      code = ((b & 31) << 6) | (arr[i + 1] & 63); i += 2;
+    } else if ((b & 0xF0) === 0xE0) {
+      code = ((b & 15) << 12) | ((arr[i + 1] & 63) << 6) | (arr[i + 2] & 63); i += 3;
+    } else if ((b & 0xF8) === 0xF0) {
+      code = ((b & 7) << 18) | ((arr[i + 1] & 63) << 12) | ((arr[i + 2] & 63) << 6) | (arr[i + 3] & 63);
       i += 4;
+    } else { code = b; i += 1; }
+    if (code >= 0x10000) {
+      code -= 0x10000;
+      out += String.fromCharCode(0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF));
+    } else {
+      out += String.fromCharCode(code);
     }
   }
   return out;
 }
 
-/** Base64 metni -> UTF-8 metin. */
 function b64DecodeText(str) {
   return utf8Decode(b64Decode(str));
 }
@@ -290,28 +293,30 @@ function hexToBytes(hex) {
   var out = [];
   var s = String(hex || '');
   for (var i = 0; i + 1 < s.length; i += 2) {
-    out.push(parseInt(s.substring(i, i + 2), 16));
+    out.push(parseInt(s.substring(i, i + 2), 16) & 0xFF);
   }
   return out;
 }
 
-/** Metnin icindeki ilk string literalinin icerigini dondurur ('...'.split('|') gibi). */
+/** string literalinin icerigini dondurur ('...' veya "..."; cift tirnak icerir). */
 function extractFirstStringLiteral(s) {
-  var t = String(s || '');
-  var i = 0;
-  while (i < t.length && t.charAt(i) !== DQ && t.charAt(i) !== APOS) i++;
-  if (i >= t.length) return null;
-  var quote = t.charAt(i);
-  var j = i + 1;
-  while (j < t.length) {
-    if (t.charAt(j) === '\\') { j += 2; continue; }
-    if (t.charAt(j) === quote) return t.substring(i + 1, j);
-    j++;
+  var src = String(s || '');
+  for (var i = 0; i < src.length; i++) {
+    var q = src.charAt(i);
+    if (q === DQ || q === APOS) {
+      var out = '';
+      for (var j = i + 1; j < src.length; j++) {
+        var c = src.charAt(j);
+        if (c === '\\') { out += c + src.charAt(j + 1); j++; continue; }
+        if (c === q) return out;
+        out += c;
+      }
+      return null;
+    }
   }
   return null;
 }
 
-/** Verilen acilis karakterinden eslesen kapatis konumu (string literalleri atlanir). */
 function matchBracket(src, start, open, close) {
   var depth = 0;
   var quote = null;
@@ -324,15 +329,12 @@ function matchBracket(src, start, open, close) {
     }
     if (ch === DQ || ch === APOS) { quote = ch; continue; }
     if (ch === open) depth++;
-    else if (ch === close) {
-      depth--;
-      if (depth === 0) return i;
-    }
+    else if (ch === close) { depth--; if (depth === 0) return i; }
   }
   return -1;
 }
 
-/** Virgulleri sadece en ust derinlikte bolen string-duyarli ayirici. */
+/** En ust seviyedeki virgulleri boler (string/dizi parantezlerini dengeler). */
 function splitTopLevel(src) {
   var out = [];
   var depth = 0;
@@ -342,52 +344,37 @@ function splitTopLevel(src) {
     var ch = src.charAt(i);
     if (quote) {
       cur += ch;
-      if (ch === '\\') { cur += src.charAt(i + 1) || ''; i++; continue; }
+      if (ch === '\\') { cur += src.charAt(i + 1); i++; continue; }
       if (ch === quote) quote = null;
       continue;
     }
     if (ch === DQ || ch === APOS) { quote = ch; cur += ch; continue; }
-    if (ch === '(' || ch === '[' || ch === '{') { depth++; cur += ch; continue; }
-    if (ch === ')' || ch === ']' || ch === '}') { depth--; cur += ch; continue; }
+    if (ch === '[' || ch === '{' || ch === '(') depth++;
+    else if (ch === ']' || ch === '}' || ch === ')') depth--;
     if (ch === ',' && depth === 0) { out.push(cur); cur = ''; continue; }
     cur += ch;
   }
-  if (cur.replace(new RegExp('[' + WS + ']', 'g'), '') !== '') out.push(cur);
-  return out;
+  if (cur.trim()) out.push(cur);
+  return out.map(function (x) { return x.trim(); });
 }
 
 /** JS string literali ('...' veya "...") icini cozer. */
 function unquoteJsString(s) {
   var t = String(s || '').trim();
-  if (t.length >= 2) {
-    var first = t.charAt(0);
-    var last = t.charAt(t.length - 1);
-    if ((first === DQ && last === DQ) || (first === APOS && last === APOS)) {
-      t = t.substring(1, t.length - 1);
+  if (t.length >= 2 && (t.charAt(0) === DQ || t.charAt(0) === APOS)) {
+    var body = t.substring(1, t.length - 1);
+    try {
+      return JSON.parse(t.replace(/^'/, DQ).replace(/'$/, DQ));
+    } catch (e) {
+      body = body.replace(/\\'/g, APOS).replace(/\\"/g, DQ).replace(/\\\\/g, '\\');
+      return body;
     }
   }
-  var out = '';
-  for (var i = 0; i < t.length; i++) {
-    var c = t.charAt(i);
-    if (c !== '\\') { out += c; continue; }
-    var n = t.charAt(i + 1);
-    i++;
-    if (n === 'n') out += NL;
-    else if (n === 't') out += TAB;
-    else if (n === 'r') out += CR;
-    else if (n === '0') out += String.fromCharCode(0);
-    else if (n === 'x' || n === 'u') {
-      var len = n === 'x' ? 2 : 4;
-      var code = parseInt(t.substring(i + 1, i + 1 + len), 16);
-      if (Number.isFinite(code)) { out += String.fromCharCode(code); i += len; }
-      else out += n;
-    } else out += n;
-  }
-  return out;
+  return t;
 }
 
 // ==========================================================================================
-// 3) SITE SIFRELEME (canli sayfa analizinden)
+// 3) SIFRE COZME (oynatici config + scx + jeton + ajax-data)
 // ==========================================================================================
 
 /** "v2...." degerini cozer: ters -> base64 -> XOR((hostname|fmx)). */
@@ -485,6 +472,20 @@ function decodeHexish(value) {
   return s;
 }
 
+/** .ajax-data[data-id] bloklarindaki sifreli HTML'i cozer:
+ *  base64(tersten) + tek bayt XOR; maske = String(no)+"ajax" anahtarindan turetilir. */
+function decodeAjaxData(id, no) {
+  try {
+    var key = String(no) + 'ajax';
+    var mask = 255 & (key.charCodeAt(0) ^ key.length);
+    var a = reverseString(String(id)).replace(/-/g, '+').replace(/_/g, '/');
+    a += '==='.substring((a.length + 3) % 4);
+    var bytes = b64Decode(a);
+    for (var i = 0; i < bytes.length; i++) bytes[i] = (bytes[i] ^ mask) & 255;
+    return utf8Decode(bytes);
+  } catch (e) { return ''; }
+}
+
 /** Packed (Dean Edwards) oynatici kodunu eval'siz acar: token degistirme algoritmasi. */
 function baseN(c, a) {
   var out = '';
@@ -548,7 +549,8 @@ function unpackPacked(code) {
 
 function allMatches(html, re) {
   var out = [];
-  var r = new RegExp(re.source, re.flags.indexOf('g') === -1 ? re.flags + 'g' : re.flags);
+  var flags = re.flags.indexOf('g') === -1 ? re.flags + 'g' : re.flags;
+  var r = new RegExp(re.source, flags);
   var m;
   while ((m = r.exec(html)) !== null) {
     out.push(m);
@@ -558,8 +560,7 @@ function allMatches(html, re) {
 }
 
 function attr(tag, name) {
-  var re = new RegExp(name + '\\s*=\\s*[' + DQ + APOS + ']([^' + DQ + APOS + ']*)[' + DQ + APOS + ']', 'i');
-  var m = re.exec(tag);
+  var m = new RegExp(name + '\\s*=\\s*["' + APOS + ']([^"' + APOS + ']*)["' + APOS + ']', 'i').exec(tag);
   return m ? decodeEntities(m[1]) : null;
 }
 
@@ -569,24 +570,22 @@ function grab(html, re) {
 }
 
 function jsonLdBlocks(html) {
-  var blocks = allMatches(html, /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
-  var out = [];
-  for (var i = 0; i < blocks.length; i++) {
-    try { out.push(JSON.parse(decodeEntities(blocks[i][1].trim()))); } catch (e) { /* bozuk blok atlanir */ }
-  }
-  return out;
+  return allMatches(html, /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)
+    .map(function (m) {
+      try { return JSON.parse(decodeEntities(m[1].trim())); } catch (e) { return null; }
+    })
+    .filter(Boolean);
 }
 
-/** Movie / TVSeries / Episode JSON-LD kaydini bulur. */
 function findJsonLd(html) {
   var blocks = jsonLdBlocks(html);
-  var ldTypes = ['Movie', 'TVSeries', 'Episode'];
   for (var i = 0; i < blocks.length; i++) {
     var b = blocks[i];
-    if (ldTypes.indexOf(b['@type']) !== -1) return b;
+    if (b['@type'] === 'Movie' || b['@type'] === 'TVSeries' || b['@type'] === 'Episode') return b;
     if (b['@graph'] && typeof b['@graph'].length === 'number') {
       for (var j = 0; j < b['@graph'].length; j++) {
-        if (ldTypes.indexOf(b['@graph'][j]['@type']) !== -1) return b['@graph'][j];
+        var x = b['@graph'][j];
+        if (x && ['Movie', 'TVSeries', 'Episode'].indexOf(x['@type']) !== -1) return x;
       }
     }
   }
@@ -594,15 +593,16 @@ function findJsonLd(html) {
 }
 
 function metaContent(html, prop) {
-  var re1 = new RegExp('<meta[^>]+(?:property|name)\\s*=\\s*[' + DQ + APOS + ']' + prop + '[' + DQ + APOS + '][^>]*>', 'i');
-  var m = re1.exec(html);
+  var m = new RegExp('<meta[^>]+(?:property|name)\\s*=\\s*["' + APOS + ']' + prop + '["' + APOS + '][^>]*>', 'i').exec(html);
   if (m) return attr(m[0], 'content');
-  var re2 = new RegExp('<meta[^>]+content\\s*=\\s*[' + DQ + APOS + ']([^' + DQ + APOS + ']*)[' + DQ + APOS + '][^>]*(?:property|name)\\s*=\\s*[' + DQ + APOS + ']' + prop + '[' + DQ + APOS + '][^>]*>', 'i');
-  m = re2.exec(html);
+  m = new RegExp('<meta[^>]+content\\s*=\\s*["' + APOS + ']([^"' + APOS + ']*)["' + APOS + '][^>]*(?:property|name)\\s*=\\s*["' + APOS + ']' + prop + '["' + APOS + '][^>]*>', 'i').exec(html);
   return m ? decodeEntities(m[1]) : null;
 }
 
-/** Sayfadaki <script data-q> oynatici config'ini cozer. */
+// ==========================================================================================
+// 5) SAYFA PARCALARI (oynatici config + detay + liste)
+// ==========================================================================================
+
 function parsePlayerConfig(html) {
   var m = /<script[^>]*\bdata-q\s*=\s*["']([^"']+)["'][^>]*>/i.exec(html);
   if (!m) return null;
@@ -708,7 +708,7 @@ function parseFilmList(html) {
 }
 
 // ==========================================================================================
-// 5) HTTP KATMANI
+// 6) HTTP KATMANI
 // ==========================================================================================
 
 var _lastRequestAt = 0;
@@ -718,23 +718,24 @@ function sleep(ms) {
 }
 
 function throttle() {
-  // Site 429 rate-limit uyguluyor; istekler arasinda guvenli aralik birakilir
-  var wait = _lastRequestAt + 1200 - Date.now();
-  _lastRequestAt = Date.now();
-  return wait > 0 ? sleep(wait) : Promise.resolve();
+  var now = Date.now();
+  var wait = 0;
+  if (_lastRequestAt && now - _lastRequestAt < 1200) wait = 1200 - (now - _lastRequestAt);
+  _lastRequestAt = now + wait;
+  return wait ? sleep(wait) : Promise.resolve();
 }
 
 function baseHeaders(referer, accept) {
-  return {
+  var h = {
     'User-Agent': USER_AGENT,
-    'Accept': accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
-    'Cache-Control': 'no-cache',
-    'Referer': referer || BASE_URL + '/',
+    'Accept': accept || 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8',
   };
+  if (referer) h['Referer'] = referer;
+  return h;
 }
 
-/** Tum istekler buradan gecer; ag hatasinda 2 kez, 429/5xx'te uzun geri cekilme ile yeniden dener. */
+/** Site/embed istegi: 3 sn hizalama, 429/5xx icin geri cekilmeli yeniden deneme. */
 function siteGet(url, options, attemptNo) {
   var opts = options || {};
   var n = attemptNo || 0;
@@ -774,165 +775,139 @@ function getPage(url, options) {
 }
 
 // ==========================================================================================
-// 6) ARAMA (JSONP autocomplete + /arama yedegi)
+// 7) ARAMA + TMDB/CINEMETA ESLESTIRME
 // ==========================================================================================
 
+/** JSONP autocomplete aramasi; bos donerse /arama/<metin> yedegi taranir. */
 function searchSite(query) {
-  var q = encodeURIComponent(String(query || '').trim());
-  var url = BASE_URL + '/autocomplete/q.php?q=' + q + '&callback=x';
+  var q = String(query || '');
+  var url = BASE_URL + '/autocomplete/q.php?q=' + encodeURIComponent(q) + '&callback=x';
   return siteGet(url, { accept: '*/*' }).then(function (r) {
     var out = [];
-    if (r.status === 200) {
-      var text = String(r.body || '').trim();
-      var m = /x\(([\s\S]*)\)\s*;?\s*$/.exec(text);
-      if (m) {
-        try {
-          var arr = JSON.parse(m[1]);
-          for (var i = 0; i < arr.length; i++) {
-            var it = arr[i];
-            if (!it || !it.dizilink) continue;
-            out.push({
-              title: it.baslik || '',
-              originalTitle: it.altbaslik || null,
-              slug: it.dizilink,
-              url: BASE_URL + '/' + (it.prefix || 'film') + '/' + it.dizilink + '/',
-              year: toInt(it.yil),
-              poster: it.vidresim || null,
-              kind: it.tarz || null,
-            });
-          }
-        } catch (e) { /* JSONP bozuk; yedege dusulur */ }
+    var text = String(r.body || '').trim();
+    var m = /x\(([\s\S]*)\)\s*;?\s*$/.exec(text);
+    if (m) {
+      var arr = null;
+      try { arr = JSON.parse(m[1]); } catch (e) { arr = null; }
+      if (arr && typeof arr.length === 'number') {
+        for (var i = 0; i < arr.length; i++) {
+          var row = arr[i] || {};
+          if (!row.dizilink) continue;
+          out.push({
+            title: row.baslik || '',
+            originalTitle: row.altbaslik || null,
+            slug: row.dizilink,
+            url: BASE_URL + '/' + (row.prefix || 'film') + '/' + row.dizilink + '/',
+            year: toInt(row.yil) || null,
+            poster: row.vidresim || null,
+          });
+        }
       }
     }
-    if (!out.length) {
-      return siteGet(BASE_URL + '/arama/' + encodeURIComponent(String(query || '').replace(new RegExp('[' + WS + ']+', 'g'), '+')))
-        .then(function (r2) {
-          if (r2.status !== 200) return [];
-          return parseFilmList(r2.body);
-        }).catch(function () { return []; });
-    }
-    return out;
+    if (out.length) return out;
+    // yedek: /arama/<metin> sayfasindaki film kartlari
+    var altUrl = BASE_URL + '/arama/' + encodeURIComponent(q.replace(/\s+/g, '+'));
+    return siteGet(altUrl, {}).then(function (r2) {
+      if (r2.status !== 200) return out;
+      return parseFilmList(String(r2.body || ''));
+    }).catch(function () { return out; });
   }).catch(function () { return []; });
 }
 
-/** Adaylari TMDB ad/yil ile puanlar; en iyi 2 aday doner. */
+/** Arama adaylarini TMDB adlari + yil ile puanlar; en iyi 2 aday doner. */
 function rankCandidates(list, names, year) {
   var scored = [];
   for (var i = 0; i < list.length; i++) {
-    var c = list[i];
+    var card = list[i];
     var best = 0;
     for (var n = 0; n < names.length; n++) {
-      var qn = normalizeForCompare(names[n]);
-      if (!qn) continue;
-      var tn = normalizeForCompare(c.title || '');
-      var on = normalizeForCompare(c.originalTitle || '');
-      var sn = normalizeForCompare(c.slug || '');
-      var score = 0;
-      if (tn === qn || on === qn || sn === qn) score = 100;
-      else if (tn.indexOf(qn) !== -1 || qn.indexOf(tn) !== -1 && tn.length) score = 60;
-      else score = Math.round(diceSimilarity(c.title || '', names[n]) / 2);
-      if (on && on !== tn) {
-        if (on === qn) score = Math.max(score, 100);
-        else score = Math.max(score, Math.round(diceSimilarity(c.originalTitle, names[n]) / 2));
-      }
-      if (score > best) best = score;
+      best = Math.max(best, diceSimilarity(card.title, names[n]));
+      if (card.originalTitle) best = Math.max(best, diceSimilarity(card.originalTitle, names[n]));
     }
-    var total = best;
-    if (c.year && year) {
-      var diff = Math.abs(c.year - year);
-      if (diff === 0) total += 25;
-      else if (diff === 1) total += 12;
-      else total -= 15;
-    }
-    scored.push({ card: c, score: total });
+    var yearScore = year && card.year ? (Math.abs(card.year - year) <= 1 ? 20 : -25) : 0;
+    scored.push({ card: card, score: best + yearScore });
   }
   scored.sort(function (a, b) { return b.score - a.score; });
   return scored.slice(0, 2).map(function (x) { return x.card; });
 }
 
-// ==========================================================================================
-// 7) TMDB / CINEMETA META COZUMLEME
-// ==========================================================================================
-
 function fetchTmdbMeta(id, mediaType) {
-  var type = mediaType === 'movie' ? 'movie' : 'tv';
-  var url = TMDB_BASE_URL + '/' + type + '/' + encodeURIComponent(String(id)) + '?api_key=' + TMDB_API_KEY + '&language=tr-TR';
+  var type = mediaType === 'tv' ? 'tv' : 'movie';
+  var url = TMDB_BASE_URL + '/' + type + '/' + id + '?api_key=' + TMDB_API_KEY + '&language=tr-TR';
   return siteGet(url, { accept: 'application/json' }).then(function (r) {
-    if (r.status !== 200) throw new Error('TMDB HTTP ' + r.status + ': ' + id);
-    var j = JSON.parse(r.body);
-    var names = [j.name || j.title];
-    if (j.original_name) names.push(j.original_name);
-    if (j.original_title) names.push(j.original_title);
-    var date = j.first_air_date || j.release_date || '';
-    return {
-      names: names,
-      year: toInt(String(date).substring(0, 4)),
-      type: type,
-    };
+    if (r.status !== 200) throw new Error('TMDB ' + r.status);
+    var j = JSON.parse(String(r.body || '{}'));
+    var names = [];
+    if (j.title) names.push(j.title);
+    if (j.name) names.push(j.name);
+    if (j.original_title && names.indexOf(j.original_title) === -1) names.push(j.original_title);
+    if (j.original_name && names.indexOf(j.original_name) === -1) names.push(j.original_name);
+    return { names: names, year: toInt((j.release_date || j.first_air_date || '').substring(0, 4)) };
   });
 }
 
-/** IMDB id'yi TMDB /find uzerinden cozer. */
 function fetchTmdbFind(id, mediaType) {
-  var type = mediaType === 'movie' ? 'movie' : 'tv';
-  var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(String(id)) + '?api_key=' + TMDB_API_KEY + '&language=tr-TR&external_source=imdb_id';
+  var url = TMDB_BASE_URL + '/find/' + encodeURIComponent(id) +
+    '?api_key=' + TMDB_API_KEY + '&language=tr-TR&external_source=imdb_id';
   return siteGet(url, { accept: 'application/json' }).then(function (r) {
-    if (r.status !== 200) return null;
-    var j = JSON.parse(r.body);
-    var bucket = (j.movie_results && j.movie_results.length) ? j.movie_results
-      : ((j.tv_results && j.tv_results.length) ? j.tv_results : null);
-    if (!bucket) return null;
-    var it = bucket[0];
-    var names = [it.name || it.title];
-    if (it.original_name) names.push(it.original_name);
-    if (it.original_title) names.push(it.original_title);
-    var date = it.first_air_date || it.release_date || '';
-    return {
-      names: names,
-      year: toInt(String(date).substring(0, 4)),
-      type: type,
-    };
-  }).catch(function () {
-    return null;
+    if (r.status !== 200) throw new Error('TMDB find ' + r.status);
+    var j = JSON.parse(String(r.body || '{}'));
+    var hit = null;
+    var pools = mediaType === 'tv' ? [j.tv_results, j.movie_results] : [j.movie_results, j.tv_results];
+    for (var p = 0; p < pools.length; p++) {
+      if (pools[p] && pools[p].length) { hit = pools[p][0]; break; }
+    }
+    if (!hit) throw new Error('TMDB find bos: ' + id);
+    var names = [];
+    if (hit.title) names.push(hit.title);
+    if (hit.name) names.push(hit.name);
+    if (hit.original_title && names.indexOf(hit.original_title) === -1) names.push(hit.original_title);
+    if (hit.original_name && names.indexOf(hit.original_name) === -1) names.push(hit.original_name);
+    return { names: names, year: toInt((hit.release_date || hit.first_air_date || '').substring(0, 4)) };
   });
 }
 
 function fetchCinemetaMeta(id, mediaType) {
-  var types = mediaType === 'movie' ? ['movie', 'series'] : ['series', 'movie'];
-  var idx = 0;
+  var type = mediaType === 'tv' || mediaType === 'anime' ? 'series' : 'movie';
+  var url = CINEMETA_URL + type + '/' + encodeURIComponent(id) + '.json';
   function tryType() {
-    if (idx >= types.length) throw new Error('Cinemeta kaydi bulunamadi: ' + id);
-    var url = CINEMETA_URL + types[idx++] + '/' + encodeURIComponent(String(id)) + '.json';
     return siteGet(url, { accept: 'application/json' }).then(function (r) {
-      if (r.status !== 200) return tryType();
-      var j = JSON.parse(r.body);
-      var meta = j.meta || {};
-      var names = [meta.name];
-      if (meta.originalName) names.push(meta.originalName);
-      if (meta.aliases && typeof meta.aliases.length === 'number') {
-        for (var i = 0; i < meta.aliases.length && i < 5; i++) names.push(meta.aliases[i]);
+      if (r.status !== 200) throw new Error('Cinemeta ' + r.status);
+      var j = JSON.parse(String(r.body || '{}'));
+      var meta = j && j.meta;
+      if (!meta) throw new Error('Cinemeta meta yok');
+      var names = [];
+      if (meta.name) names.push(meta.name);
+      if (meta.originalName && names.indexOf(meta.originalName) === -1) names.push(meta.originalName);
+      if (meta.releaseInfo) {
+        var yi = toInt(String(meta.releaseInfo).substring(0, 4));
+        return { names: names, year: yi || null };
       }
-      return {
-        names: names,
-        year: meta.releaseInfo ? toInt(String(meta.releaseInfo).substring(0, 4)) : null,
-        type: types[0] === 'movie' ? 'movie' : 'tv',
-      };
+      return { names: names, year: null };
     });
   }
   return tryType();
 }
 
-/** TMDB/Cinemeta meta'sini toplar (baslik listesi + yil). */
+/** TMDB (tr) -> TMDB find (imdb) -> Cinemeta sirasiyla meta cozer. */
 function resolveMeta(id, mediaType) {
-  var strId = String(id || '');
-  var first = (strId.indexOf('tt') === 0)
-    ? fetchTmdbFind(strId, mediaType)
-    : fetchTmdbMeta(strId, mediaType);
+  var isImdb = /^tt\d+/i.test(String(id));
+  var first;
+  if (isImdb) {
+    first = fetchTmdbFind(id, mediaType).catch(function () {
+      return fetchCinemetaMeta(id, mediaType);
+    });
+  } else {
+    first = fetchTmdbMeta(id, mediaType).catch(function () {
+      return fetchCinemetaMeta(id, mediaType);
+    });
+  }
   return first.then(function (meta) {
-    if (meta && meta.names && meta.names[0]) return meta;
-    return fetchCinemetaMeta(strId, mediaType);
-  }).catch(function () {
-    return fetchCinemetaMeta(strId, mediaType);
+    if (meta && meta.names.length) return meta;
+    throw new Error('meta isimleri bos: ' + id);
+  }).catch(function (err) {
+    console.log('[FullHDFilmizlesene][meta] ' + (err && err.message ? err.message : err));
+    throw err;
   });
 }
 
@@ -940,7 +915,7 @@ function resolveMeta(id, mediaType) {
 // 8) OYNATICI COZUMLEME (RapidVid + genel embedler)
 // ==========================================================================================
 
-/** Sayfadan sayfa HTML'indeki gomulu kaynaklari (embed) cikarir. */
+/** Sayfadaki gomulu kaynaklari (embed) cikarir: scx + ajax-data bloklari. */
 function parseEmbeddedSources(html) {
   var sources = [];
   var decoded = decodeScx(parseScxRaw(html));
@@ -953,7 +928,47 @@ function parseEmbeddedSources(html) {
       });
     }
   }
-  // YouTube fragman embedleri atlanir (oynatilabilir HLS degil)
+  // .ajax-data[data-id] bloklari: sifreli oynatici HTML'i (bazen scx yerine kullanilir)
+  var blocks = allMatches(html, /<[^>]*class=["'][^"']*ajax-data[^"']*["'][^>]*>/gi);
+  for (var x = 0; x < blocks.length; x++) {
+    var blockTag = blocks[x][0];
+    var bId = attr(blockTag, 'data-id');
+    var bNo = attr(blockTag, 'data-no');
+    if (!bId || !bNo) continue;
+    var inner = decodeAjaxData(bId, bNo);
+    if (!inner) continue;
+    // Cozulen HTML'deki iframe embedleri (YouTube fragmanlari atlanir)
+    var ifr = allMatches(inner, /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi);
+    for (var y = 0; y < ifr.length; y++) {
+      var iframeSrc = decodeEntities(ifr[y][1]);
+      if (!iframeSrc || /youtube\.com|youtu\.be/i.test(iframeSrc)) continue;
+      var dup1 = false;
+      for (var d1 = 0; d1 < sources.length; d1++) {
+        if (sources[d1].embed === iframeSrc) { dup1 = true; break; }
+      }
+      if (!dup1) {
+        sources.push({
+          provider: 'Ajax', providerId: 'ajax', kind: 'tek', part: 1,
+          embed: iframeSrc, resolved: false, stream: null, subtitles: [], errors: [],
+        });
+      }
+    }
+    // Cozulen HTML'de dogrudan medya adresleri (m3u8/mpd/mp4)
+    var med = allMatches(inner, /["'](https?:[^"'\s]+\.(?:m3u8|mpd|mp4)[^"'\s]*)["']/gi);
+    for (var z = 0; z < med.length; z++) {
+      var mediaUrl = med[z][1].replace(/\\\//g, '/');
+      var dup2 = false;
+      for (var d2 = 0; d2 < sources.length; d2++) {
+        if (sources[d2].embed === mediaUrl) { dup2 = true; break; }
+      }
+      if (!dup2) {
+        sources.push({
+          provider: 'Ajax', providerId: 'ajax', kind: 'tek', part: 1,
+          embed: mediaUrl, resolved: false, stream: null, subtitles: [], errors: [],
+        });
+      }
+    }
+  }
   return sources;
 }
 
@@ -1005,7 +1020,11 @@ function extractStreamFromPlayer(page) {
   return result;
 }
 
-/** RapidVid: jeton alir ve embed sayfasindan m3u8 cozer. */
+/** RapidVid: jeton alir ve embed sayfasindan m3u8 cozer.
+ *  Ayni video kimligi farkli yol oneklerinde de durabilir (vx/vod/pt/fl/fastly):
+ *  birinci aday 404/engel donerse digerleri sirayla denenir. */
+var RAPIDVID_PREFIXES = ['vx', 'vod', 'pt', 'fl', 'fastly'];
+
 function resolveRapidVid(embedUrl, cfg, referer) {
   var out = { provider: 'RapidVid', embed: embedUrl, stream: null, subtitles: [], token: null, errors: [] };
   var tokenParam = (cfg && cfg.p) || 'q7x';
@@ -1031,34 +1050,66 @@ function resolveRapidVid(embedUrl, cfg, referer) {
     });
   }
 
+  // Yol adaylarini kur: orijinal embed + alternatif prefix'ler
+  var candidates = [embedUrl];
+  var originMatch = /^https?:\/\/[^\/]+/i.exec(embedUrl);
+  if (originMatch) {
+    var origin = originMatch[0];
+    var segs = embedUrl.substring(origin.length).replace(/^\/+/, '').split('/');
+    var idPart = segs.length ? segs[segs.length - 1] : '';
+    if (idPart) {
+      for (var q = 0; q < RAPIDVID_PREFIXES.length; q++) {
+        if (segs.indexOf(RAPIDVID_PREFIXES[q]) === -1) {
+          var alt = origin + '/' + RAPIDVID_PREFIXES[q] + '/' + idPart;
+          if (candidates.indexOf(alt) === -1) candidates.push(alt);
+        }
+      }
+    }
+  }
+
+  function withToken(u, token) {
+    return token
+      ? u + (u.indexOf('?') !== -1 ? '&' : '?') + tokenParam + '=' + encodeURIComponent(token)
+      : u;
+  }
+
+  function tryCandidate(ci, token) {
+    if (ci >= candidates.length) {
+      out.errors.push('RapidVid embed cozulemedi: tum yol adaylari denendi (' + candidates.length + ')');
+      return Promise.resolve(out);
+    }
+    var cand = candidates[ci];
+    return siteGet(withToken(cand, token), { referer: referer || BASE_URL + '/' }).then(function (r) {
+      var page = String(r.body || '');
+      var blocked = r.status !== 200 ||
+        /404 Not Found/i.test(page.substring(0, 600)) ||
+        /Just a moment|cf_chl|challenge-platform/i.test(page);
+      if (blocked) {
+        out.errors.push(cand + ' -> ' + r.status + '/engel (jeton/IP)');
+        return tryCandidate(ci + 1, token);
+      }
+      var ex = extractStreamFromPlayer(page);
+      if (ex.stream) {
+        out.embed = cand;
+        out.stream = ex.stream;
+        out.subtitles = ex.subtitles;
+        return out;
+      }
+      out.errors.push(cand + ' -> m3u8 bulunamadi');
+      return tryCandidate(ci + 1, token);
+    }).catch(function (e) {
+      out.errors.push(cand + ' -> okunamadi: ' + (e && e.message ? e.message : e));
+      return tryCandidate(ci + 1, token);
+    });
+  }
+
   return tryInit().then(function (token) {
     if (!token && cfg && cfg.s && cfg.g) {
       token = mintToken(cfg.s, cfg.g, 3600);
       out.errors.push('session-init donmedi; site mantigiyla yerel jeton uretildi');
     }
     out.token = token;
-    var target = token
-      ? embedUrl + (embedUrl.indexOf('?') !== -1 ? '&' : '?') + tokenParam + '=' + encodeURIComponent(token)
-      : embedUrl;
-    return siteGet(target, { referer: referer || BASE_URL + '/' }).then(function (r) {
-      if (r.status !== 200) {
-        out.errors.push('embed ' + r.status + ' dondu (jeton/IP engeli)');
-        return out;
-      }
-      var page = String(r.body || '');
-      if (/404 Not Found/i.test(page.substring(0, 600))) {
-        out.errors.push('embed 404 dondu (jeton/IP engeli)');
-        return out;
-      }
-      var ex = extractStreamFromPlayer(page);
-      out.stream = ex.stream;
-      out.subtitles = ex.subtitles;
-      if (!ex.stream) out.errors.push('m3u8 bulunamadi (oynatici formati degismis olabilir)');
-      return out;
-    }).catch(function (e) {
-      out.errors.push('embed okunamadi: ' + (e && e.message ? e.message : e));
-      return out;
-    });
+    return tryCandidate(0, token);
   });
 }
 
@@ -1227,7 +1278,7 @@ function findFilmPage(id, mediaType, logPrefix) {
       if (!q) return nextName();
       return searchSite(q).then(function (list) {
         if (!list.length) {
-          console.log(logPrefix + ' arama bos dondü: ' + q);
+          console.log(logPrefix + ' arama bos dondu: ' + q);
           return nextName();
         }
         var candidates = rankCandidates(list, meta.names, meta.year);
@@ -1389,6 +1440,9 @@ module.exports = {
     extractStreamFromPlayer: extractStreamFromPlayer,
     unpackPacked: unpackPacked,
     decodeHexish: decodeHexish,
+    decodeAjaxData: decodeAjaxData,
+    RAPIDVID_PREFIXES: RAPIDVID_PREFIXES,
+    resolveRapidVid: resolveRapidVid,
     searchSite: searchSite,
     parseFilmList: parseFilmList,
     parseDetail: parseDetail,
