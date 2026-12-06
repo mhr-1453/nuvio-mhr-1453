@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ==========================================================================================
 // Nuvio provider uretici (engine + site config -> providers/<id>.js tek dosya)
-// -----------------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------------------
 // Kullanim: node engine/build.js <site-id>
 //   engine/nuvio-engine.js        ortak motor (SITE_CONFIG bekler)
 //   engine/sites/<id>.config.js   site config'i (var SITE_CONFIG = {...})
@@ -40,7 +40,7 @@ const banner =
   '// ' + siteId + ' Scraper for Nuvio Local Scrapers\n' +
   '// ------------------------------------------------------------------------------------------\n' +
   '// Nuvio ortak motoru (engine/nuvio-engine.js) ile engine/sites/' + siteId + '.config.js\n' +
-  '// birlestirilerek uretilmistir (node engine/build.js ' + siteId + "). Elle DUZENLEMEYIN;\n" +
+  "// birlestirilerek uretilmistir (node engine/build.js " + siteId + "). Elle DUZENLEMEYIN;\n" +
   '// degisikligi config dosyasinda veya motorda yapip yeniden uretin.\n' +
   '// NUVIO SOZLESMESI: module.exports = { getStreams }\n' +
   '// ==========================================================================================\n\n';
@@ -61,3 +61,9 @@ const output =
 
 fs.writeFileSync(outPath, output);
 console.log('uretildi: ' + outPath + ' (' + output.length + ' bayt)');
+
+// config'in gercekten icinde SITE_CONFIG tasiyip tasimadigini kontrol (guvenlik)
+if (output.indexOf('var SITE_CONFIG') === -1) {
+  console.error('HATA: SITE_CONFIG ciktiya gomulmedi! config dosyasi formatina bakin.');
+  process.exit(1);
+}
