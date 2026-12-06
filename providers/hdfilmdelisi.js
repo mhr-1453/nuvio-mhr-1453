@@ -26,6 +26,18 @@
 //   cekilip JSON-LD (name + alternateName + datePublished) ile dogrulanir. Boylece
 //   yil kapisi ve ad eslesme kurallari sitemap yolunda da gecerli kalir.
 //
+// v1.0.2 (2026-12-06): "kaynak bulunamadi" durumlarina karsi saglamlasitirma:
+//   - Katalog yuklemesinde tek bir sitemap sayfasi dusse bile katalog kismen yuklenir
+//     (once tek hata tum katalogu bosaltiyordu).
+//   - Sitemap yolu: detay sayfasi dogrulamasi (JSON-LD) hicbir adayi onaylamazsa en
+//     yuksek puanli aday (puan >= 80) dogrulamadan kullanilir (sitemap bayat/degismis
+//     sayfa durumlarinda bos sonuc yerine akis sansi).
+//   - /api/search bir kez 403 alinca sonraki aramalarda o olu uca istek atilmaz
+//     (cihazda gereksiz gecikmeyi onler).
+//   - Son sans: sitemap'te olmayan yeni icerik icin ad'den slug tahmin edilip
+//     /film/<slug> ya da /dizi/<slug> sayfasi dogrudan denenir (JSON-LD adi
+//     benzerlik kontrolunden gecer).
+//
 // NUVIO SOZLESMESI: module.exports = { getStreams }
 //   getStreams(id, mediaType, season, episode) -> Promise<[{name,title,url,quality,size,headers,subtitles}]>
 //
@@ -597,9 +609,17 @@ function fetchCinemetaMeta(id, mediaType) {
 }
 
 /** Site aramasi: /api/search?q= (JSON). Donus: [{slug,title,originalTitle,year,kind}] */
+var _apiSearchBlocked = false; // v1.0.2: 403 bir kez alininca olu uca istek atilmaz
+
 function searchSite(query) {
+  if (_apiSearchBlocked) return Promise.resolve([]);
   var url = BASE_URL + '/api/search?q=' + encodeURIComponent(String(query || '').trim());
   return siteGet(url, { accept: 'application/json' }).then(function (r) {
+    if (r.status === 403) {
+      _apiSearchBlocked = true;
+      console.log('[HDFilmDelisi][api] /api/search 403 (engelli); sonraki aramalarda atlanacak');
+      return [];
+    }
     if (r.status !== 200) return [];
     var j = null;
     try { j = JSON.parse(r.body); } catch (e) { return []; }
@@ -656,7 +676,10 @@ function loadCatalog() {
     }
     var tasks = [];
     for (var i = 0; i < locs.length; i++) {
-      tasks.push(siteGet(locs[i], { accept: 'application/xml,text/xml,*/*' }));
+      // v1.0.2: tek sayfa dusebilir; hatada o sayfayi atla, katalog kismen yuklensin
+      tasks.push(siteGet(locs[i], { accept: 'application/xml,text/xml,*/*' }).catch(function () {
+        return { status: 0, body: '' };
+      }));
     }
     return Promise.all(tasks).then(function (results) {
       var catalog = { film: [], series: [] };
@@ -742,6 +765,76 @@ function verifySitemapCandidate(kind, slug) {
   });
 }
 
+/** Slug'i basliga cevirir (kizilcik-serbeti -> Kizilcik Serbeti). */
+function slugToTitle(slug) {
+  return String(slug || '').replace(/-/g, ' ').replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
+}
+
+/** Ad'den ASCII slug tahmini: "Kizilcik Serbeti" -> kizilcik-serbeti. */
+function slugFromName(name) {
+  var s = normalizeTitle(String(name || ''));
+  s = s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return s || null;
+}
+
+/**
+ * v1.0.2 son sans: sitemap bayat olabilir; ad'den slug tahmin edilip detay sayfasi
+ * dogrudan denenir. Sayfadaki JSON-LD adi aday adlarla benzerlik kontrolunden gecer.
+ * Donus: kart veya null.
+ */
+function probeDirectSlug(kind, slug, names) {
+  var url = (kind === 'film' ? BASE_URL + '/film/' : BASE_URL + '/dizi/') + slug;
+  return getPage(url, { referer: BASE_URL + '/' }).then(function (html) {
+    var ld = extractJsonLd(html);
+    if (!ld || !ld.name) return null;
+    var best = 0;
+    for (var i = 0; i < names.length; i++) {
+      if (!names[i]) continue;
+      var s1 = diceSimilarity(ld.name, names[i]);
+      if (s1 > best) best = s1;
+      if (ld.alternateName) {
+        var s2 = diceSimilarity(ld.alternateName, names[i]);
+        if (s2 > best) best = s2;
+      }
+    }
+    if (best < 60) return null;
+    console.log('[HDFilmDelisi][slug] dogrudan slug sondasi vurdu: ' + kind + '/' + slug + ' (benzerlik ' + best + ')');
+    return {
+      slug: slug,
+      title: ld.name,
+      originalTitle: ld.alternateName || null,
+      year: ld.datePublished ? toInt(ld.datePublished) : null,
+      rating: null,
+      kind: kind,
+      filmUrl: BASE_URL + '/film/' + slug,
+      seriesUrl: BASE_URL + '/dizi/' + slug,
+    };
+  }).catch(function () {
+    return null;
+  });
+}
+
+/** Tum adlarin slug tahminlerini sirayla dener (en fazla 2 ad x 2 tur = 4 istek). */
+function probeDirectNames(names, wantType) {
+  var kinds = wantType === 'movie' ? ['film', 'series'] : ['series', 'film'];
+  var chain = Promise.resolve(null);
+  for (var i = 0; i < names.length && i < 2; i++) {
+    (function (name) {
+      var slug = slugFromName(name);
+      if (!slug) return;
+      for (var k = 0; k < kinds.length; k++) {
+        (function (kind) {
+          chain = chain.then(function (found) {
+            if (found) return found;
+            return probeDirectSlug(kind, slug, names);
+          });
+        })(kinds[k]);
+      }
+    })(names[i]);
+  }
+  return chain;
+}
+
 /**
  * Sitemap katalog aramasi: slug puanlama + en iyi 5 adayin sayfa dogrulamasi.
  * Donus pickBestItem'a uyumlu kart listesi (yil kapisi burada uygulanmaz;
@@ -783,6 +876,21 @@ function searchSitemap(names, wantType) {
       var valid = [];
       for (var v = 0; v < items.length; v++) {
         if (items[v]) valid.push(items[v]);
+      }
+      // v1.0.2: dogrulama hicbir adayi onaylamazsa en iyi aday dogrulanmadan kullanilsin
+      // (detay sayfasi JSON-LD'si degistiginde/yarim yuklendiginde bos donmesin)
+      if (!valid.length && top.length && top[0].score >= 80) {
+        console.log('[HDFilmDelisi][sitemap] dogrulama basarisiz; en iyi aday dogrulanmadan kullaniliyor: ' + top[0].slug);
+        valid.push({
+          slug: top[0].slug,
+          title: slugToTitle(top[0].slug),
+          originalTitle: null,
+          year: null,
+          rating: null,
+          kind: top[0].kind,
+          filmUrl: BASE_URL + '/film/' + top[0].slug,
+          seriesUrl: BASE_URL + '/dizi/' + top[0].slug,
+        });
       }
       return valid;
     });
@@ -882,8 +990,12 @@ function resolveSiteCard(id, mediaType) {
         // Tum adlar tukendi: sitemap yedegini son sans olarak dene
         return searchSitemap(names, wantType).then(function (items) {
           var fb = pickBestItem(items, names, meta.year, wantType);
-          if (!fb) throw new Error('HDFilmDelisi uzerinde bulunamadi: ' + names.join(' / '));
-          return fb;
+          if (fb) return fb;
+          // v1.0.2 son sans: sitemap'te olmayan yeni icerik icin slug'i tahmin et
+          return probeDirectNames(names, wantType).then(function (direct) {
+            if (!direct) throw new Error('HDFilmDelisi uzerinde bulunamadi: ' + names.join(' / '));
+            return direct;
+          });
         });
       }
       var query = names[tryIndex++];
