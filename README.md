@@ -29,6 +29,7 @@ Nuvio uygulaması için Türkçe içerik eklentileri.
 | **CizgiVeDizi** | cizgivedizi.net | Çizgi film, dizi, anime, film | MP4 |
 | **Dizi89** | dizi89.life | Yabancı dizi, film, anime | m3u8 |
 | **PowerSinema** | m3u listesi | Film, dizi | m3u8 |
+| **FullHDFilmizlesene** | fullhdfilmizlesene.now | Film | m3u8 |
 
 ## Yasal Uyarı
 
