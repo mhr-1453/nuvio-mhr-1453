@@ -57,11 +57,11 @@ var SITE_CONFIG = {
 //   - Arama: WordPress tipi /?s= sayfasi (link desenli) veya JSON API (config secer).
 //   - Embed cikarma: base64 JSON dizisi (atob), iframe src/data-src/data-litespeed-src,
 //     dogrudan m3u8/mp4 regex. Config ek desen ekleyebilir.
-//   - Kaynak cozuculer: OK.ru (odnoklassniki), XPASS (play.xpass.top; sayfada AES-256-GCM ile
-//     sifrelenmis 24 yedek HLS kaynagi - motor icinde SAF ES5 SHA-256 + AES-256-GCM uygulanir,
-//     her yedek master.m3u8 fetch ile dogrulanir), vidsrc tarzi /embed/{movie|tv}/<tmdb> embed
-//    'leri ayni XPASS zincirine yonlendirilir, dogrudan HLS/MP4. Config ekstra cozucu
-//     ekleyebilir (resolveExtra hook).
+//   - Kaynak cozuculer: OK.ru (odnoklassniki), VIDLINK (vidsrc tarzi TMDB-id embed'lerden
+//     vidlink.pro /api/b/... ; token = XSalsa20-Poly1305 secretbox, motor icinde SAF ES5
+//     SHA/Salsa/Poly1305; Cloudflare'sizdir, her fetch ile calisir), XPASS (play.xpass.top;
+//     AES-256-GCM sifreli yedek listesi — CF TLS engeline takilirsa vidlink devreye kalir),
+//     dogrudan HLS/MP4. Config ekstra cozucu ekleyebilir (resolveExtra hook).
 //
 // ES5/HERMES: async/await, ok fonksiyonlari, sablon dizeleri, Map/Set, Buffer, URL, for..of
 // YOKTUR. Kod ve dize icerikleri ASCII'dir (Turkce karakterler \uXXXX kacislariyledir).
@@ -730,7 +730,473 @@ var NuvioEngine = (function () {
     }).catch(function () { return []; });
   }
 
-  // --- XPASS cozucusu (AES-256-GCM ile sifreli yedek kaynak listesi) --------------------------
+  // --- VIDLINK cozucusu (XSalsa20-Poly1305 token) ----------------------------------------------
+  // Akis: embed'ten TMDB id -> vidlink.pro/api/b/{movie|tv}/<token>[/<s>/<e>]
+  //   token = b64url(24 sifir bayti || secretbox(msg, nonce=24x00, key))
+  //   msg   = ASCII(tmdbId) || u64BE(unix saniye)
+  //   secretbox = libsodium crypto_secretbox_easy (XSalsa20-Poly1305) -> MAC(16) || cipher
+  //   Yanit: {sourceId, stream:{qualities:{'480':{url,type,headers}}, captions:[{url,language}]}}
+  //   Hermes'te WASM yok; secretbox burada SAF ES5 olarak uygulanir.
+  //
+  // SAF ES5 Salsa20 / HSalsa20 / Poly1305 / secretbox uretimi (birsay MAC dogrulamasi gerekmez,
+  // uretim tarafi; JSON.parse fiili dogrulamadir).
+
+  var SALSA_SIGMA = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
+
+  function u8to32(b, i) { return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
+  function salsa20Rotl(x, n) { return ((x << n) | (x >>> (32 - n))) | 0; }
+
+  // Salsa20 quarter-round: b ^= (a+d)<<<7; c ^= (b+a)<<<9; d ^= (c+b)<<<13; a ^= (d+c)<<<18
+  function salsa20QR(x, a, b, c, d) {
+    x[b] = (x[b] ^ salsa20Rotl((x[a] + x[d]) | 0, 7)) | 0;
+    x[c] = (x[c] ^ salsa20Rotl((x[b] + x[a]) | 0, 9)) | 0;
+    x[d] = (x[d] ^ salsa20Rotl((x[c] + x[b]) | 0, 13)) | 0;
+    x[a] = (x[a] ^ salsa20Rotl((x[d] + x[c]) | 0, 18)) | 0;
+  }
+
+  function salsa20Rounds(x) {
+    for (var r = 0; r < 10; r++) {
+      salsa20QR(x, 0, 4, 8, 12);   // kolonlar
+      salsa20QR(x, 5, 9, 13, 1);
+      salsa20QR(x, 10, 14, 2, 6);
+      salsa20QR(x, 15, 3, 7, 11);
+      salsa20QR(x, 0, 1, 2, 3);    // satirlar
+      salsa20QR(x, 5, 6, 7, 4);
+      salsa20QR(x, 10, 11, 8, 9);
+      salsa20QR(x, 15, 12, 13, 14);
+    }
+    return x;
+  }
+
+  function keyToWords(key) {
+    var w = [];
+    for (var i = 0; i < 8; i++) w.push(u8to32(key, i * 4) | 0);
+    return w;
+  }
+
+  function wordsToBytes(words) {
+    var out = [];
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i] >>> 0;
+      out.push(w & 255, (w >>> 8) & 255, (w >>> 16) & 255, (w >>> 24) & 255);
+    }
+    return out;
+  }
+
+  // Salsa20 blok (tweetnacl core_salsa20 yerlesimi): x0=sig0, x1-4=k0-3, x5=sig1,
+  // x6-7=girdi ilk 8 bayt, x8-9=sayaç LE, x10=sig2, x11-14=k4-7, x15=sig3
+  function salsa20BlockOutput(key32, n0, n1, ctrLo, ctrHi) {
+    var kw = keyToWords(key32);
+    var st = [SALSA_SIGMA[0] | 0, kw[0], kw[1], kw[2], kw[3],
+              SALSA_SIGMA[1] | 0, n0 | 0, n1 | 0, ctrLo | 0, ctrHi | 0,
+              SALSA_SIGMA[2] | 0, kw[4], kw[5], kw[6], kw[7], SALSA_SIGMA[3] | 0];
+    var x = salsa20Rounds(st.slice());
+    var out = [];
+    for (var i = 0; i < 16; i++) out.push((x[i] + st[i]) >>> 0);
+    return out;
+  }
+
+  // HSalsa20: 16 baytlik girdiden 32 baytlik alt anahtar (final ekleme YOK, sozcuk 1-5, 11-15)
+  function hsalsa20(key32, m16) {
+    var kw = keyToWords(key32);
+    var st = [SALSA_SIGMA[0] | 0, kw[0], kw[1], kw[2], kw[3],
+              SALSA_SIGMA[1] | 0, u8to32(m16, 0) | 0, u8to32(m16, 4) | 0, u8to32(m16, 8) | 0, u8to32(m16, 12) | 0,
+              SALSA_SIGMA[2] | 0, kw[4], kw[5], kw[6], kw[7], SALSA_SIGMA[3] | 0];
+    var x = salsa20Rounds(st.slice());
+    // kanonik HSalsa20 cikisi: z0, z5, z10, z15, z6, z7, z8, z9
+    return [x[0], x[5], x[10], x[15], x[6], x[7], x[8], x[9]];
+  }
+
+  // XSalsa20 keystream: 24 baytlik nonce, counter 0'dan baslar (salsa20 genisletmesi)
+  function xsalsa20Stream(key32, nonce24, length) {
+    var sub = hsalsa20(key32, nonce24.slice(0, 16)); // 10 sozcuk = 32 bayt (son 2 sozcuk = 0 pad)
+    while (sub.length < 8) sub.push(0);
+    var subKey32 = wordsToBytes(sub.slice(0, 8));
+    var inner = nonce24.slice(16, 24); // 8 bayt ic nonce
+    var out = [];
+    var ctr = 0;
+    while (out.length < length) {
+      var n16 = inner.slice();
+      // counter 64-bit LE: 8 bayt; pratikte ust 4 bayt 0
+      n16.push(ctr & 255, (ctr >>> 8) & 255, (ctr >>> 16) & 255, (ctr >>> 24) & 255, 0, 0, 0, 0);
+      var w = salsa20BlockOutput(subKey32, u8to32(n16, 0) | 0, u8to32(n16, 4) | 0, ctr, 0);
+      out = out.concat(wordsToBytes(w));
+      ctr++;
+    }
+    return out.slice(0, length);
+  }
+
+  // Poly1305: Poly1305-donna-16'nin kanitlanmis JS portu (tweetnacl-js'den uyarlandi,
+  // public domain — https://github.com/floodyberry/poly1305-donna). JS Number guvenligi
+  // icin 13-bit uzuvlar kullanir; Hermes/ES5 uyumludur.
+  function Poly1305(key) {
+    this.buffer = new Uint8Array(16);
+    this.r = new Uint16Array(10);
+    this.h = new Uint16Array(10);
+    this.pad = new Uint16Array(8);
+    this.leftover = 0;
+    this.fin = 0;
+
+    var t0, t1, t2, t3, t4, t5, t6, t7;
+
+    t0 = key[0] & 0xff | (key[1] & 0xff) << 8; this.r[0] = (t0) & 0x1fff;
+    t1 = key[2] & 0xff | (key[3] & 0xff) << 8; this.r[1] = ((t0 >>> 13) | (t1 << 3)) & 0x1fff;
+    t2 = key[4] & 0xff | (key[5] & 0xff) << 8; this.r[2] = ((t1 >>> 10) | (t2 << 6)) & 0x1f03;
+    t3 = key[6] & 0xff | (key[7] & 0xff) << 8; this.r[3] = ((t2 >>> 7) | (t3 << 9)) & 0x1fff;
+    t4 = key[8] & 0xff | (key[9] & 0xff) << 8; this.r[4] = ((t3 >>> 4) | (t4 << 12)) & 0x00ff;
+    this.r[5] = ((t4 >>> 1)) & 0x1ffe;
+    t5 = key[10] & 0xff | (key[11] & 0xff) << 8; this.r[6] = ((t4 >>> 14) | (t5 << 2)) & 0x1fff;
+    t6 = key[12] & 0xff | (key[13] & 0xff) << 8; this.r[7] = ((t5 >>> 11) | (t6 << 5)) & 0x1f81;
+    t7 = key[14] & 0xff | (key[15] & 0xff) << 8; this.r[8] = ((t6 >>> 8) | (t7 << 8)) & 0x1fff;
+    this.r[9] = ((t7 >>> 5)) & 0x007f;
+
+    this.pad[0] = key[16] & 0xff | (key[17] & 0xff) << 8;
+    this.pad[1] = key[18] & 0xff | (key[19] & 0xff) << 8;
+    this.pad[2] = key[20] & 0xff | (key[21] & 0xff) << 8;
+    this.pad[3] = key[22] & 0xff | (key[23] & 0xff) << 8;
+    this.pad[4] = key[24] & 0xff | (key[25] & 0xff) << 8;
+    this.pad[5] = key[26] & 0xff | (key[27] & 0xff) << 8;
+    this.pad[6] = key[28] & 0xff | (key[29] & 0xff) << 8;
+    this.pad[7] = key[30] & 0xff | (key[31] & 0xff) << 8;
+  }
+
+  Poly1305.prototype.blocks = function (m, mpos, bytes) {
+    var hibit = this.fin ? 0 : (1 << 11);
+    var t0, t1, t2, t3, t4, t5, t6, t7, c;
+    var d0, d1, d2, d3, d4, d5, d6, d7, d8, d9;
+
+    var h0 = this.h[0], h1 = this.h[1], h2 = this.h[2], h3 = this.h[3], h4 = this.h[4],
+        h5 = this.h[5], h6 = this.h[6], h7 = this.h[7], h8 = this.h[8], h9 = this.h[9];
+
+    var r0 = this.r[0], r1 = this.r[1], r2 = this.r[2], r3 = this.r[3], r4 = this.r[4],
+        r5 = this.r[5], r6 = this.r[6], r7 = this.r[7], r8 = this.r[8], r9 = this.r[9];
+
+    while (bytes >= 16) {
+      t0 = m[mpos + 0] & 0xff | (m[mpos + 1] & 0xff) << 8; h0 += (t0) & 0x1fff;
+      t1 = m[mpos + 2] & 0xff | (m[mpos + 3] & 0xff) << 8; h1 += ((t0 >>> 13) | (t1 << 3)) & 0x1fff;
+      t2 = m[mpos + 4] & 0xff | (m[mpos + 5] & 0xff) << 8; h2 += ((t1 >>> 10) | (t2 << 6)) & 0x1fff;
+      t3 = m[mpos + 6] & 0xff | (m[mpos + 7] & 0xff) << 8; h3 += ((t2 >>> 7) | (t3 << 9)) & 0x1fff;
+      t4 = m[mpos + 8] & 0xff | (m[mpos + 9] & 0xff) << 8; h4 += ((t3 >>> 4) | (t4 << 12)) & 0x1fff;
+      h5 += ((t4 >>> 1)) & 0x1fff;
+      t5 = m[mpos + 10] & 0xff | (m[mpos + 11] & 0xff) << 8; h6 += ((t4 >>> 14) | (t5 << 2)) & 0x1fff;
+      t6 = m[mpos + 12] & 0xff | (m[mpos + 13] & 0xff) << 8; h7 += ((t5 >>> 11) | (t6 << 5)) & 0x1fff;
+      t7 = m[mpos + 14] & 0xff | (m[mpos + 15] & 0xff) << 8; h8 += ((t6 >>> 8) | (t7 << 8)) & 0x1fff;
+      h9 += ((t7 >>> 5)) | hibit;
+
+      c = 0;
+
+      d0 = c;
+      d0 += h0 * r0;
+      d0 += h1 * (5 * r9);
+      d0 += h2 * (5 * r8);
+      d0 += h3 * (5 * r7);
+      d0 += h4 * (5 * r6);
+      c = (d0 >>> 13); d0 &= 0x1fff;
+      d0 += h5 * (5 * r5);
+      d0 += h6 * (5 * r4);
+      d0 += h7 * (5 * r3);
+      d0 += h8 * (5 * r2);
+      d0 += h9 * (5 * r1);
+      c += (d0 >>> 13); d0 &= 0x1fff;
+
+      d1 = c;
+      d1 += h0 * r1;
+      d1 += h1 * r0;
+      d1 += h2 * (5 * r9);
+      d1 += h3 * (5 * r8);
+      d1 += h4 * (5 * r7);
+      c = (d1 >>> 13); d1 &= 0x1fff;
+      d1 += h5 * (5 * r6);
+      d1 += h6 * (5 * r5);
+      d1 += h7 * (5 * r4);
+      d1 += h8 * (5 * r3);
+      d1 += h9 * (5 * r2);
+      c += (d1 >>> 13); d1 &= 0x1fff;
+
+      d2 = c;
+      d2 += h0 * r2;
+      d2 += h1 * r1;
+      d2 += h2 * r0;
+      d2 += h3 * (5 * r9);
+      d2 += h4 * (5 * r8);
+      c = (d2 >>> 13); d2 &= 0x1fff;
+      d2 += h5 * (5 * r7);
+      d2 += h6 * (5 * r6);
+      d2 += h7 * (5 * r5);
+      d2 += h8 * (5 * r4);
+      d2 += h9 * (5 * r3);
+      c += (d2 >>> 13); d2 &= 0x1fff;
+
+      d3 = c;
+      d3 += h0 * r3;
+      d3 += h1 * r2;
+      d3 += h2 * r1;
+      d3 += h3 * r0;
+      d3 += h4 * (5 * r9);
+      c = (d3 >>> 13); d3 &= 0x1fff;
+      d3 += h5 * (5 * r8);
+      d3 += h6 * (5 * r7);
+      d3 += h7 * (5 * r6);
+      d3 += h8 * (5 * r5);
+      d3 += h9 * (5 * r4);
+      c += (d3 >>> 13); d3 &= 0x1fff;
+
+      d4 = c;
+      d4 += h0 * r4;
+      d4 += h1 * r3;
+      d4 += h2 * r2;
+      d4 += h3 * r1;
+      d4 += h4 * r0;
+      c = (d4 >>> 13); d4 &= 0x1fff;
+      d4 += h5 * (5 * r9);
+      d4 += h6 * (5 * r8);
+      d4 += h7 * (5 * r7);
+      d4 += h8 * (5 * r6);
+      d4 += h9 * (5 * r5);
+      c += (d4 >>> 13); d4 &= 0x1fff;
+
+      d5 = c;
+      d5 += h0 * r5;
+      d5 += h1 * r4;
+      d5 += h2 * r3;
+      d5 += h3 * r2;
+      d5 += h4 * r1;
+      c = (d5 >>> 13); d5 &= 0x1fff;
+      d5 += h5 * r0;
+      d5 += h6 * (5 * r9);
+      d5 += h7 * (5 * r8);
+      d5 += h8 * (5 * r7);
+      d5 += h9 * (5 * r6);
+      c += (d5 >>> 13); d5 &= 0x1fff;
+
+      d6 = c;
+      d6 += h0 * r6;
+      d6 += h1 * r5;
+      d6 += h2 * r4;
+      d6 += h3 * r3;
+      d6 += h4 * r2;
+      c = (d6 >>> 13); d6 &= 0x1fff;
+      d6 += h5 * r1;
+      d6 += h6 * r0;
+      d6 += h7 * (5 * r9);
+      d6 += h8 * (5 * r8);
+      d6 += h9 * (5 * r7);
+      c += (d6 >>> 13); d6 &= 0x1fff;
+
+      d7 = c;
+      d7 += h0 * r7;
+      d7 += h1 * r6;
+      d7 += h2 * r5;
+      d7 += h3 * r4;
+      d7 += h4 * r3;
+      c = (d7 >>> 13); d7 &= 0x1fff;
+      d7 += h5 * r2;
+      d7 += h6 * r1;
+      d7 += h7 * r0;
+      d7 += h8 * (5 * r9);
+      d7 += h9 * (5 * r8);
+      c += (d7 >>> 13); d7 &= 0x1fff;
+
+      d8 = c;
+      d8 += h0 * r8;
+      d8 += h1 * r7;
+      d8 += h2 * r6;
+      d8 += h3 * r5;
+      d8 += h4 * r4;
+      c = (d8 >>> 13); d8 &= 0x1fff;
+      d8 += h5 * r3;
+      d8 += h6 * r2;
+      d8 += h7 * r1;
+      d8 += h8 * r0;
+      d8 += h9 * (5 * r9);
+      c += (d8 >>> 13); d8 &= 0x1fff;
+
+      d9 = c;
+      d9 += h0 * r9;
+      d9 += h1 * r8;
+      d9 += h2 * r7;
+      d9 += h3 * r6;
+      d9 += h4 * r5;
+      c = (d9 >>> 13); d9 &= 0x1fff;
+      d9 += h5 * r4;
+      d9 += h6 * r3;
+      d9 += h7 * r2;
+      d9 += h8 * r1;
+      d9 += h9 * r0;
+      c += (d9 >>> 13); d9 &= 0x1fff;
+
+      c = (((c << 2) + c)) | 0;
+      c = (c + d0) | 0;
+      d0 = c & 0x1fff;
+      c = (c >>> 13);
+      d1 += c;
+
+      h0 = d0; h1 = d1; h2 = d2; h3 = d3; h4 = d4;
+      h5 = d5; h6 = d6; h7 = d7; h8 = d8; h9 = d9;
+
+      mpos += 16;
+      bytes -= 16;
+    }
+    this.h[0] = h0; this.h[1] = h1; this.h[2] = h2; this.h[3] = h3; this.h[4] = h4;
+    this.h[5] = h5; this.h[6] = h6; this.h[7] = h7; this.h[8] = h8; this.h[9] = h9;
+  };
+
+  Poly1305.prototype.finish = function (mac, macpos) {
+    var g = new Uint16Array(10);
+    var c, mask, f, i;
+
+    if (this.leftover) {
+      i = this.leftover;
+      this.buffer[i++] = 1;
+      for (; i < 16; i++) this.buffer[i] = 0;
+      this.fin = 1;
+      this.blocks(this.buffer, 0, 16);
+    }
+
+    c = this.h[1] >>> 13;
+    this.h[1] &= 0x1fff;
+    for (i = 2; i < 10; i++) {
+      this.h[i] += c;
+      c = this.h[i] >>> 13;
+      this.h[i] &= 0x1fff;
+    }
+    this.h[0] += (c * 5);
+    c = this.h[0] >>> 13;
+    this.h[0] &= 0x1fff;
+    this.h[1] += c;
+    c = this.h[1] >>> 13;
+    this.h[1] &= 0x1fff;
+    this.h[2] += c;
+
+    g[0] = this.h[0] + 5;
+    c = g[0] >>> 13;
+    g[0] &= 0x1fff;
+    for (i = 1; i < 10; i++) {
+      g[i] = this.h[i] + c;
+      c = g[i] >>> 13;
+      g[i] &= 0x1fff;
+    }
+    g[9] -= (1 << 13);
+
+    mask = (c ^ 1) - 1;
+    for (i = 0; i < 10; i++) g[i] &= mask;
+    mask = ~mask;
+    for (i = 0; i < 10; i++) this.h[i] = (this.h[i] & mask) | g[i];
+
+    this.h[0] = ((this.h[0]) | (this.h[1] << 13)) & 0xffff;
+    this.h[1] = ((this.h[1] >>> 3) | (this.h[2] << 10)) & 0xffff;
+    this.h[2] = ((this.h[2] >>> 6) | (this.h[3] << 7)) & 0xffff;
+    this.h[3] = ((this.h[3] >>> 9) | (this.h[4] << 4)) & 0xffff;
+    this.h[4] = ((this.h[4] >>> 12) | (this.h[5] << 1) | (this.h[6] << 14)) & 0xffff;
+    this.h[5] = ((this.h[6] >>> 2) | (this.h[7] << 11)) & 0xffff;
+    this.h[6] = ((this.h[7] >>> 5) | (this.h[8] << 8)) & 0xffff;
+    this.h[7] = ((this.h[8] >>> 8) | (this.h[9] << 5)) & 0xffff;
+
+    f = this.h[0] + this.pad[0];
+    this.h[0] = f & 0xffff;
+    for (i = 1; i < 8; i++) {
+      f = (((this.h[i] + this.pad[i]) | 0) + (f >>> 16)) | 0;
+      this.h[i] = f & 0xffff;
+    }
+
+    mac[macpos + 0] = (this.h[0] >>> 0) & 0xff;
+    mac[macpos + 1] = (this.h[0] >>> 8) & 0xff;
+    mac[macpos + 2] = (this.h[1] >>> 0) & 0xff;
+    mac[macpos + 3] = (this.h[1] >>> 8) & 0xff;
+    mac[macpos + 4] = (this.h[2] >>> 0) & 0xff;
+    mac[macpos + 5] = (this.h[2] >>> 8) & 0xff;
+    mac[macpos + 6] = (this.h[3] >>> 0) & 0xff;
+    mac[macpos + 7] = (this.h[3] >>> 8) & 0xff;
+    mac[macpos + 8] = (this.h[4] >>> 0) & 0xff;
+    mac[macpos + 9] = (this.h[4] >>> 8) & 0xff;
+    mac[macpos + 10] = (this.h[5] >>> 0) & 0xff;
+    mac[macpos + 11] = (this.h[5] >>> 8) & 0xff;
+    mac[macpos + 12] = (this.h[6] >>> 0) & 0xff;
+    mac[macpos + 13] = (this.h[6] >>> 8) & 0xff;
+    mac[macpos + 14] = (this.h[7] >>> 0) & 0xff;
+    mac[macpos + 15] = (this.h[7] >>> 8) & 0xff;
+  };
+
+  Poly1305.prototype.update = function (m, mpos, bytes) {
+    var i, want;
+
+    if (this.leftover) {
+      want = (16 - this.leftover);
+      if (want > bytes) want = bytes;
+      for (i = 0; i < want; i++) this.buffer[this.leftover + i] = m[mpos + i];
+      bytes -= want;
+      mpos += want;
+      this.leftover += want;
+      if (this.leftover < 16) return;
+      this.blocks(this.buffer, 0, 16);
+      this.leftover = 0;
+    }
+
+    if (bytes >= 16) {
+      want = bytes - (bytes % 16);
+      this.blocks(m, mpos, want);
+      mpos += want;
+      bytes -= want;
+    }
+
+    if (bytes) {
+      for (i = 0; i < bytes; i++) this.buffer[this.leftover + i] = m[mpos + i];
+      this.leftover += bytes;
+    }
+  };
+
+  function poly1305Mac(key16, msg) {
+    var p = new Poly1305(key16);
+    p.update(msg, 0, msg.length);
+    var mac = new Uint8Array(16);
+    p.finish(mac, 0);
+    var out = [];
+    for (var i = 0; i < 16; i++) out.push(mac[i] & 255);
+    return out;
+  }
+
+  // libsodium crypto_secretbox_easy ile birebir (crypto_secretbox_detached):
+  // Poly1305 anahtari = keystream'in ilk 32 bayti (block0[0:32]; r=ilk16, s=son16),
+  // MAC girdisi = cipher'in kendisi (16 sifir on eki YOK), mesaj XOR'u counter 1'den baslar.
+  function cryptoSecretboxEasy(msg, nonce24, key32) {
+    var stream = xsalsa20Stream(key32, nonce24, 32 + msg.length);
+    var macKeyBytes = stream.slice(0, 32);
+    var cipher = [];
+    for (var i = 0; i < msg.length; i++) cipher.push(msg[i] ^ stream[32 + i]);
+    var tag = poly1305Mac(macKeyBytes, cipher);
+    return tag.concat(cipher);
+  }
+
+  // URL-safe base64 kodlama (padding yok)
+  function b64UrlEncode(bytes) {
+    var B = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i], b1 = bytes[i + 1], b2 = bytes[i + 2];
+      out += B.charAt(b0 >> 2);
+      out += B.charAt(((b0 & 3) << 4) | ((b1 === undefined ? 0 : b1) >> 4));
+      if (b1 === undefined) break;
+      out += B.charAt(((b1 & 15) << 2) | ((b2 === undefined ? 0 : b2) >> 6));
+      if (b2 === undefined) break;
+      out += B.charAt(b2 & 63);
+    }
+    return out;
+  }
+
+  var VIDLINK_KEY = [
+    0xc7, 0x51, 0x36, 0xc5, 0x66, 0x8b, 0xbf, 0xe6, 0x5a, 0x7e, 0xca, 0xd4, 0x31, 0xa7, 0x45, 0xdb,
+    0x68, 0xb5, 0xf3, 0x81, 0x55, 0x5b, 0x38, 0xd8, 0xf6, 0xc6, 0x99, 0x44, 0x9c, 0xf1, 0x1f, 0xcd,
+  ];
+  var VIDLINK_ZERO_NONCE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+  function vidlinkToken(tmdbId, timestampSec) {
+    var msg = asciiBytes(String(tmdbId));
+    var ts = typeof timestampSec === 'number' ? timestampSec : Math.floor(Date.now() / 1000);
+    msg.push(0, 0, 0, 0, (ts >>> 24) & 255, (ts >>> 16) & 255, (ts >>> 8) & 255, ts & 255);
+    var box = cryptoSecretboxEasy(msg, VIDLINK_ZERO_NONCE, VIDLINK_KEY);
+    return b64UrlEncode(VIDLINK_ZERO_NONCE.concat(box));
+  }
+
   // Akis: https://play.xpass.top/e/{movie|tv}/<tmdb>[/<s>/<e>]
   //   -> sayfada var dataUrl="/data/<...>?token=<jwt>"
   //   -> dataUrl.govdesi = base64url(IV | CIPHERTEXT | TAG)
@@ -828,6 +1294,75 @@ var NuvioEngine = (function () {
     return tryFetch(0);
   }
 
+  function resolveVidlink(embedUrl) {
+    // vidsrc tarzi embed: /embed/{movie|tv}/<tmdb>[/<s>/<e>] (vidlink.pro dogrudan da olur)
+    var m = /(?:movie|tv)\/(\d+)(?:\/(\d+)\/(\d+))?/i.exec(String(embedUrl).replace(/^https?:\/\/[^\/]+/, ''));
+    if (!m) return Promise.resolve([]);
+    var isTv = /\/tv\//i.test(embedUrl);
+    var id = m[1], s = m[2] || 1, e = m[3] || 1;
+    var ref = 'https://vidlink.pro/' + (isTv ? 'tv/' + id + '/' + s + '/' + e : 'movie/' + id);
+    var reqHeaders = { 'Referer': ref, 'Origin': 'https://vidlink.pro', 'Accept': '*/*' };
+    // Token (id + unix saniye) sunucu saatine cok yakin olmalidir; cihaz saati kaymissa
+    // (sandbox/test ortamlarinda goruldu: ~2 dk sapma) ofsetlerle yeniden denenir.
+    var offsets = [0, 60, 120, 180, 240, -60, -120];
+    function tryOffset(idx) {
+      if (idx >= offsets.length) return Promise.resolve([]);
+      var tok = vidlinkToken(id, Math.floor(Date.now() / 1000) + offsets[idx]);
+      var apiPath = isTv
+        ? '/api/b/tv/' + tok + '/' + parseInt(s, 10) + '/' + parseInt(e, 10) + '?multiLang=0'
+        : '/api/b/movie/' + tok + '?multiLang=0';
+      return new Promise(function (res) { setTimeout(res, idx === 0 ? 0 : 600); }).then(function () {
+        return httpGet('https://vidlink.pro' + apiPath, reqHeaders);
+      }).then(function (res) {
+        var body = res && res.body;
+        if (res && res.status !== 200) {
+          console.log('[NuvioEngine:' + CFG.id + '] vidlink (ofset ' + offsets[idx] + 's) HTTP ' + res.status);
+          return tryOffset(idx + 1);
+        }
+        var j;
+        try { j = JSON.parse(body); } catch (e2) {
+          console.log('[NuvioEngine:' + CFG.id + '] vidlink (ofset ' + offsets[idx] + 's) JSON degil: ' + (body || '').length + ' bayt');
+          return tryOffset(idx + 1);
+        }
+        if (!j || !j.stream) {
+          console.log('[NuvioEngine:' + CFG.id + '] vidlink (ofset ' + offsets[idx] + 's) bos yanit (saat kaymasi/limit)');
+          return tryOffset(idx + 1);
+        }
+        return parseVidlinkResponse(j, isTv, id, reqHeaders);
+      }).catch(function (err) {
+        console.log('[NuvioEngine:' + CFG.id + '] vidlink (ofset ' + offsets[idx] + 's) hatasi: ' + (err && err.message));
+        return tryOffset(idx + 1);
+      });
+    }
+    return tryOffset(0);
+  }
+
+  function parseVidlinkResponse(j, isTv, id, reqHeaders) {
+    var st = (j && j.stream) || {};
+    var quals = st.qualities || {};
+    var out = [];
+    var subs = [];
+    var caps = st.captions || [];
+    for (var ci = 0; ci < caps.length; ci++) {
+      var c = caps[ci];
+      if (c && c.url) subs.push({ url: c.url, lang: String(c.language || c.lang || '').substring(0, 24), label: String(c.language || c.lang || 'altyazi') });
+    }
+    for (var q in quals) {
+      var v = quals[q];
+      if (!v || !v.url) continue;
+      out.push({
+        label: (/^\d+$/.test(q) ? q + 'p' : q),
+        url: v.url,
+        kind: 'vidlink',
+        headers: v.headers || {},
+        subs: subs,
+      });
+    }
+    if (st.playlist) out.push({ label: 'HLS', url: st.playlist, kind: 'vidlink', headers: reqHeaders, subs: subs });
+    console.log('[NuvioEngine:' + CFG.id + '] vidlink ' + (isTv ? 'tv' : 'movie') + '/' + id + ' -> ' + out.length + ' kaynak (kaynak: ' + (j.sourceId || '?') + ')');
+    return out;
+  }
+
   function resolveEmbed(embedUrl, pageUrl) {
     var host = String(embedUrl).replace(/^https?:\/\//, '').split('/')[0].toLowerCase();
     var resolvers = CFG.resolvers || ['okru'];
@@ -848,8 +1383,13 @@ var NuvioEngine = (function () {
     if (resolvers.indexOf('xpass') !== -1 && /xpass\.top\/e\//i.test(embedUrl)) {
       return resolveXpass(embedUrl);
     }
-    if (resolvers.indexOf('vidsrc') !== -1 && /vidsrc\./i.test(host) && /\/embed\/(movie|tv)\/\d+/i.test(embedUrl)) {
-      return resolveXpass(embedUrl);
+    // vidsrc tarzi TMDB-id embed'leri: once vidlink (Cloudflare'siz, her JS fetch calismasinda
+    // gecer), sonuc yoksa XPASS zinciri denenir (cihazdaki yerel TLS bu hostu gecebilir).
+    if (resolvers.indexOf('vidsrc') !== -1 && /vidsrc\.|vidlink\.pro/i.test(host) && /(?:embed\/)?(?:movie|tv)\/\d+/i.test(embedUrl)) {
+      return resolveVidlink(embedUrl).then(function (list) {
+        if (list.length) return list;
+        return resolveXpass(embedUrl).catch(function () { return []; });
+      });
     }
     // config ozel cozucu (yalnizca config bir fonksiyon tasiyorsa; uretim icinde dize gomulur)
     if (CFG.resolveExtra && typeof CFG.resolveExtra === 'function') {
@@ -897,8 +1437,16 @@ var NuvioEngine = (function () {
                 url: src.url,
                 quality: src.label || 'auto',
                 size: 'Unknown',
-                headers: { Referer: src.referer || data.hit.url, 'User-Agent': USER_AGENT },
-                subtitles: [],
+                headers: src.headers
+                  ? {
+                      Referer: src.headers.referer || src.headers.Referer || src.referer || data.hit.url,
+                      Origin: src.headers.origin || src.headers.Origin || undefined,
+                      'User-Agent': USER_AGENT,
+                    }
+                  : { Referer: src.referer || data.hit.url, 'User-Agent': USER_AGENT },
+                subtitles: (src.subs || []).map(function (sb) {
+                  return { url: sb.url, lang: sb.lang || 'tr', label: sb.label || 'Turkce' };
+                }),
               });
             }
           }).catch(function () { }));
@@ -927,6 +1475,13 @@ var NuvioEngine = (function () {
       extractEmbeds: extractEmbeds,
       resolveOkru: resolveOkru,
       resolveXpass: resolveXpass,
+      resolveVidlink: resolveVidlink,
+      vidlinkToken: vidlinkToken,
+      cryptoSecretboxEasy: cryptoSecretboxEasy,
+      poly1305Mac: poly1305Mac,
+      xsalsa20Stream: xsalsa20Stream,
+      hsalsa20: hsalsa20,
+      salsa20BlockOutput: salsa20BlockOutput,
       xpassDecryptBackups: xpassDecryptBackups,
       resolveEmbed: resolveEmbed,
       httpGet: httpGet,
