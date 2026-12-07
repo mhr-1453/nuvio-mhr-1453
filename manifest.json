@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.28.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve Filmkovasi (filmkovasi.co) akislari. Filmkovasi Nuvio ortak motoru (engine/) ile uretilir: yeni site eklemek icin motor + site config yeterlidir. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.25.1",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve FullHDFilmizlesene (fullhdfilmizlesene.now) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -119,7 +119,8 @@
       ],
       "logo": "",
       "contentLanguage": [
-        "tr"
+        "tr",
+        "ja"
       ],
       "limited": false,
       "disabledPlatforms": [],
@@ -208,8 +209,7 @@
       "author": "FilmIzleBaba Scraper",
       "supportedTypes": [
         "movie",
-        "tv",
-        "anime"
+        "tv"
       ],
       "filename": "providers/filmizlebaba.js",
       "enabled": true,
@@ -288,29 +288,6 @@
       "enabled": true,
       "formats": [
         "m3u8"
-      ],
-      "logo": "",
-      "contentLanguage": [
-        "tr"
-      ],
-      "limited": false,
-      "disabledPlatforms": [],
-      "supportsExternalPlayer": true
-    },
-    {
-      "id": "filmkovasi",
-      "name": "Filmkovasi",
-      "description": "Filmkovasi (filmkovasi.co) uzerinden Turkce dublajli ve altyazili film akislari. Nuvio ortak motoru ile uretildi (engine/sites/filmkovasi.config.js). WordPress aramasi (/?s=), baslik+yil eslestirme (dice benzerligi + yil kapisi, yanlis eslesme korumasi), base64 JSON iframe cozucu, OK.ru kaynak cozucusu (HLS 240p-2160p) ve vidsrc/vidlink cozucusu (vidlink.pro /api/b/...; token = XSalsa20-Poly1305 secretbox, motor icinde SAF ES5 Salsa20/HSalsa20/Poly1305; Cloudflare'siz, her JS fetch ile calisir; cihaz saati kaymasina karsi ofset denemeli; MP4 kaliteleri + altyazilar). Yedek: XPASS zinciri (AES-256-GCM). Motor: 429/5xx/403 yeniden deneme, tarayici UA basliklari, TMDB tr-TR isim/yil cozumu (Cinemeta yedegi).",
-      "version": "1.2.0",
-      "author": "Nuvio Engine (filmkovasi config)",
-      "supportedTypes": [
-        "movie"
-      ],
-      "filename": "providers/filmkovasi.js",
-      "enabled": true,
-      "formats": [
-        "m3u8",
-        "mp4"
       ],
       "logo": "",
       "contentLanguage": [
