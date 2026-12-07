@@ -26,8 +26,12 @@
 //      key = "0123456789abcdef0123456789abcdef" (32 karakter), iv = "abcdef9876543210"
 //      Cozum saf ES5 crypto ile yapilir (Node crypto/Buffer KULLANILMAZ).
 //   3. Cozulen metin = iframe src (embed adresi); embed sayfasindan m3u8/mp4/mpd
-//      adresleri cikarilir (atob(...) gizli bloklari dahil).
+//      adresleri cikarilir (TUM atob(...) gizli bloklari acilir, ic ice iframe'ler
+//      2 seviyeye kadar takip edilir).
 //   4. Master m3u8: en yuksek cozunurluk etiketi + EXT-X-MEDIA altyazi izleri.
+//      200 dondugu halde m3u8 olmayan adresler oynaticiya GONDERILMEZ
+//      (ExoPlayer HTML'i konteyner sanip PARSING_CONTAINER_UNSUPPORTED verir).
+//      Embed sayfasinin kendisi de asla akis adresi olarak sunulmaz.
 //
 // CLOUDFLARE
 //   Site "Just a moment!" / Turnstile kullanir. Istek zinciri
@@ -315,7 +319,7 @@ function utf8ToBytes(s) {
     else if (c < 0xd800 || c >= 0xe000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
     else {
       var cp = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(++i) - 0xdc00);
-      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (c & 0x3f));
     }
   }
   return out;
@@ -1010,22 +1014,50 @@ function extractStreamsFromHtml(html) {
 }
 
 /** Embed adresinden oynatilabilir yayin adreslerini cozer. */
-function resolveEmbedStreams(embedUrl) {
+function resolveEmbedStreams(embedUrl, depth) {
   if (!embedUrl) return Promise.resolve([]);
+  var d = depth || 0;
   if (/\.(m3u8|mp4|mpd)(\?|$)/i.test(embedUrl)) {
     var type = /\.m3u8/i.test(embedUrl) ? 'hls' : (/\.mpd/i.test(embedUrl) ? 'dash' : 'mp4');
     return Promise.resolve([{ url: embedUrl, type: type, direct: true }]);
   }
   return siteGet(embedUrl, { headers: { 'User-Agent': USER_AGENT, 'Accept': 'text/html,*/*', 'Referer': BASE + '/' } }).then(function (r) {
     var html = r.body || '';
-    // atob("...") gizli bloklarini ac
-    var m = /atob\(["']([^"']+)["']\)/.exec(html);
-    if (m) {
+    // atob("...") gizli bloklarinin TAMAMINI ac (yalnizca ilki degil)
+    var atobRe = /atob\(\s*["']([A-Za-z0-9+/=_-]{24,})["']\s*\)/g;
+    var am;
+    while ((am = atobRe.exec(html))) {
       try {
-        html += '\n' + bytesToUtf8(b64ToBytes(m[1]));
-      } catch (e) { /* atla */ }
+        html += '\n' + bytesToUtf8(b64ToBytes(am[1]));
+      } catch (e) { /* bozuk blok: atla */ }
     }
-    return extractStreamsFromHtml(html);
+    var found = extractStreamsFromHtml(html);
+    if (found.length || d >= 2) return found;
+    // dogrudan akis yoksa embed sayfasindaki iframe'lere bir seviye daha in
+    var iframeRe = /<iframe\b[^>]*src=["']([^"']+)["']/gi;
+    var im;
+    var iframeUrls = [];
+    while ((im = iframeRe.exec(html))) {
+      var iu = absolutize(deRelay(im[1]), embedUrl);
+      if (iu && iu !== embedUrl && /^https?:/i.test(iu) && iframeUrls.indexOf(iu) === -1) iframeUrls.push(iu);
+    }
+    if (!iframeUrls.length) return found;
+    var chain = Promise.resolve(found);
+    for (var i = 0; i < iframeUrls.length && i < 3; i++) {
+      (function (u) {
+        chain = chain.then(function (acc) {
+          return resolveEmbedStreams(u, d + 1).then(function (more) {
+            for (var x = 0; x < more.length; x++) {
+              var dupe = false;
+              for (var y = 0; y < acc.length; y++) { if (acc[y].url === more[x].url) { dupe = true; break; } }
+              if (!dupe) acc.push(more[x]);
+            }
+            return acc;
+          });
+        });
+      })(iframeUrls[i]);
+    }
+    return chain.catch(function () { return found; });
   }).catch(function () { return []; });
 }
 
@@ -1044,17 +1076,21 @@ function parseM3u8Attrs(str) {
 
 /**
  * m3u8 adresini dogrular; master ise en yuksek cozunurluk + altyazi izlerini cikarir.
- * Hata durumunda URL'yi oldugu gibi kabul eder (oynatici dener).
+ * valid=false durumunda assumeOk bilgisi verilir:
+ *   assumeOk=true  -> gecici engel (403/5xx/ag hatasi): oynatici yine de denesin
+ *   assumeOk=false -> 200 dondu ama icerik m3u8 degil (HTML hata sayfasi): OYNATICIYA VERME
+ *     (bu adres verilirse ExoPlayer HTML'i konteyner sanir -> PARSING_CONTAINER_UNSUPPORTED)
  */
 function inspectHls(url, referer) {
   return siteGet(url, {
     accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
     referer: referer,
   }).then(function (r) {
-    if (r.status !== 200 || String(r.body).indexOf('#EXTM3U') !== 0) {
-      return { url: url, quality: null, subtitles: [], variants: [] };
+    var body = String(r.body || '');
+    if (r.status !== 200 || body.indexOf('#EXTM3U') === -1) {
+      return { url: url, valid: false, assumeOk: r.status !== 200, quality: null, subtitles: [], variants: [] };
     }
-    var lines = String(r.body).split(/\r?\n/);
+    var lines = body.split(/\r?\n/);
     var variants = [];
     var subtitles = [];
     var pending = null;
@@ -1093,12 +1129,14 @@ function inspectHls(url, referer) {
     }
     return {
       url: url,
+      valid: true,
+      assumeOk: false,
       quality: best && best.height ? best.height + 'p' : (variants.length ? 'HLS' : null),
       subtitles: subtitles,
       variants: variants,
     };
   }).catch(function () {
-    return { url: url, quality: null, subtitles: [], variants: [] };
+    return { url: url, valid: false, assumeOk: true, quality: null, subtitles: [], variants: [] };
   });
 }
 
@@ -1297,6 +1335,9 @@ function htmlSearch(query) {
     for (var i = 0; i < links.length; i++) {
       var a = links[i];
       if (!/\/(?:film|dizi)\/[^/]+\/?$/.test(a.href)) continue;
+      // arsiv/filtre/feed linkleri icerik degildir (/film/?yil&tur..., /film/feed/)
+      if (a.href.indexOf('?') !== -1 || /\/feed\/?$/i.test(a.href)) continue;
+      if (a.href.replace(/\/$/, '').split('/').pop() === 'film' || a.href.replace(/\/$/, '').split('/').pop() === 'dizi') continue;
       if (seen[a.href]) continue;
       seen[a.href] = true;
       var imgTag = /<img[^>]*>/i.exec(a.raw);
@@ -1429,14 +1470,21 @@ function resolvedToStreams(res, mediaTitle, logPrefix) {
 
   if (hls) {
     return inspectHls(hls.url, embedReferer).then(function (h) {
-      var quality = h.quality || 'HLS';
-      for (var s = 0; s < h.subtitles.length; s++) allSubs.push(h.subtitles[s]);
-      pushHls(h.url, 'HLS | ' + quality, quality);
-      for (var v = 0; v < h.variants.length && v < 2; v++) {
-        var vr = h.variants[v];
-        if (!vr.url || vr.url === h.url) continue;
-        pushHls(vr.url, 'HLS | ' + (vr.height ? vr.height + 'p (varyant)' : 'varyant'), vr.height ? vr.height + 'p' : 'auto');
+      if (h.valid) {
+        var quality = h.quality || 'HLS';
+        for (var s = 0; s < h.subtitles.length; s++) allSubs.push(h.subtitles[s]);
+        pushHls(h.url, 'HLS | ' + quality, quality);
+        for (var v = 0; v < h.variants.length && v < 2; v++) {
+          var vr = h.variants[v];
+          if (!vr.url || vr.url === h.url) continue;
+          pushHls(vr.url, 'HLS | ' + (vr.height ? vr.height + 'p (varyant)' : 'varyant'), vr.height ? vr.height + 'p' : 'auto');
+        }
+      } else if (h.assumeOk) {
+        // gecici engel (403/5xx/ag hatasi): oynatici denesin, icerik dogrulanamadi
+        pushHls(h.url, 'HLS', 'HLS');
       }
+      // assumeOk=false: 200 dondu ama icerik HTML -> OYNATICIYA VERMEZ
+      // (ExoPlayer HTML'i konteyner sanir -> PARSING_CONTAINER_UNSUPPORTED)
       if (mp4) {
         streams.push(makeStream('MP4', mp4.url, 'MP4', embedReferer, allSubs, mediaTitle));
       }
@@ -1449,9 +1497,9 @@ function resolvedToStreams(res, mediaTitle, logPrefix) {
     return Promise.resolve(streams);
   }
 
-  // dogrudan akis cikaramadiysa embed adresini girdi olarak sun (dis oynatici destegi var)
-  console.log(logPrefix + ' dogrudan akis yok, embed girdisi sunuluyor: ' + res.embedUrl);
-  streams.push(makeStream('Embed | ' + (res.label || res.provider || 'kaynak'), res.embedUrl, 'auto', embedReferer, allSubs, mediaTitle));
+  // dogrudan akis cikaramadiysa BOS liste don: embed sayfasini oynaticiya vermek
+  // PARSING_CONTAINER_UNSUPPORTED hatasina yol acar (HTML, video konteyneri degil)
+  console.log(logPrefix + ' dogrudan akis yok, akis dondurulmuyor (embed: ' + res.embedUrl + ')');
   return Promise.resolve(streams);
 }
 
@@ -1474,14 +1522,22 @@ function resolveBestSource(detail, logPrefix) {
   }
   sources.sort(function (a, b) { return sourcePriority(a.key, a.label, detail.player.profile) - sourcePriority(b.key, b.label, detail.player.profile); });
   var tried = [];
-  var lastEmbed = null;
   var limit = Math.min(sources.length, MAX_SOURCE_TRIES);
+
+  // yalnizca oynaticiya verilebilir akis turleri (hls/mp4) "calisan kaynak" sayilir;
+  // dash/unknown yiginlari ya da bos sonuc sonraki kaynaga gecer
+  function hasPlayable(streams) {
+    for (var i = 0; i < (streams || []).length; i++) {
+      var t = streams[i] && streams[i].type;
+      if (t === 'hls' || t === 'mp4') return true;
+    }
+    return false;
+  }
 
   // Not: hata yakalama iki parametreli then(onF, onR) ile yapilir; boylece
   // zincir kuyrugundaki "sonraki kaynak" reddi bir kez islenir (cogalma yok).
   function tryAt(i) {
     if (i >= limit) {
-      if (lastEmbed) return Promise.resolve(lastEmbed);
       return Promise.reject(new Error('calisan kaynak bulunamadi (denenen: ' + tried.join(', ') + ')'));
     }
     var s = sources[i];
@@ -1489,12 +1545,11 @@ function resolveBestSource(detail, logPrefix) {
     return fetchSourceUrl(detail.player.postId, s.key, detail.url).then(function (r) {
       if (!r.ok) return tryAt(i + 1);
       return resolveEmbedStreams(r.url).then(function (streams) {
-        if (streams.length) {
+        if (hasPlayable(streams)) {
           console.log(logPrefix + ' kaynak cozuldu { ' + s.key + ' -> ' + r.url + ' }');
           return { embedUrl: r.url, label: s.label, provider: s.key, streams: streams };
         }
-        // akis cikaramayan embed'i yedek olarak sakla
-        if (!lastEmbed) lastEmbed = { embedUrl: r.url, label: s.label, provider: s.key, streams: [] };
+        // oynatilabilir akis uretmedi: sonraki kaynaga gec
         return tryAt(i + 1);
       });
     }, function () {
