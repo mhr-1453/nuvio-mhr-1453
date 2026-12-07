@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.25.1",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve FullHDFilmizlesene (fullhdfilmizlesene.now) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.26.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve HdFilmDiziIzle (hdfilmdiziizle.com) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -292,6 +292,31 @@
       "logo": "",
       "contentLanguage": [
         "tr"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "hdfilmdiziizle",
+      "name": "HdFilmDiziIzle",
+      "description": "HdFilmDiziIzle (hdfilmdiziizle.com) uzerinden Turkce dublajli ve altyazili film ve dizi akislari. PlayHD oynaticisinin kaynaklari admin-ajax get_jet_sources ile listelenir ve get_source_url yanitindaki AES-256-CBC sifreli embed adresi saf ES5 crypto ile cozulur; embed sayfalarindan HLS (m3u8) master + altyazi izleri ve MP4 cikarilir. Cloudflare engelinde translate.goog / allorigins / codetabs / cors.lol kanal zinciri kullanilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "version": "1.0.0",
+      "author": "HdFilmDiziIzle Scraper",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdfilmdiziizle.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "en"
       ],
       "limited": false,
       "disabledPlatforms": [],
