@@ -1612,7 +1612,7 @@ function resolveOne(src, cfg, pageUrl, mediaTitle, logPrefix) {
   });
 }
 
-/** Film sayfasindaki kaynaklari Nuvio akislara cevirir. */
+/** Film sayfasindaki kaynaklari Nuvio akislarina cevirir. */
 function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
   var cfg = parsePlayerConfig(html);
   var sources = parseEmbeddedSources(html);
