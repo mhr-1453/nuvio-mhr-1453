@@ -278,7 +278,7 @@
     {
       "id": "fullhdfilmizlesene",
       "name": "FullHDFilmizlesene",
-      "description": "FullHDFilmizlesene (fullhdfilmizlesene.now) uzerinden Turkce dublajli ve altyazili film akislari. Oynatici zincirini cozer: data-q (v2) XOR sifreli oynatici config'i, scx kaynaklari (ROT13+base64 embed), RapidVid session-init/yerel jeton (q7x) ve packed eval acici; hex kacisli m3u8 ve captions altyazilarini cikarir. Master playlist'te H.264 varyanti tercih edilir, kalite etiketi ve tr/en altyazi izleri desteklenir. 429/5xx isteklerinde uzun geri cekilmeli yeniden deneme ve baslik+YIL eslestirme dogrulamasi (dice >= 75) vardir. v1.0.1: .ajax-data[data-id] bloklari (base64(tersten)+tek bayt XOR, anahtar String(no)+\"ajax\") cozulup icindeki iframe embed ve dogrudan m3u8 adresleri kaynaga eklenir; RapidVid embed 404/engel donerse ayni video kimligi vx/vod/pt/fl/fastly yol adaylarinda sirayla denenir. v1.1.0: guncel scraper ile yeniden derlendi; \"file\" degerleri icin duz URL/hex/packed/av() cozum zinciri (resolveStreamValue), RapidVid av() sifreli blob yerel cozucu (decodeAvBlob), jwSetup kaynak/altyazi listesi, isSubtitleUrl filtresi (vtt/srt/ttml/ass/ssa/sub stream sanilmaz), RapidVid once JETONSUZ denenir, ic ice iframe oynaticilar (4'e kadar) taranir ve toplam cozum suresi sinirlanir.",
+      "description": "FullHDFilmizlesene (fullhdfilmizlesene.now) uzerinden Turkce dublajli ve altyazili film akislari (m3u8, tr/en altyazi).",
       "version": "1.1.0",
       "author": "FullHDFilmizlesene Scraper",
       "supportedTypes": [
