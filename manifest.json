@@ -7,7 +7,7 @@
     {
       "id": "animecix",
       "name": "AnimeciX",
-      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime akislari. Tau Video, Sibnet, OK.ru, Dailymotion, Doodstream, Uqload, Vidmoly ve Streamtape kaynaklarini destekler.",
+      "description": "AnimeciX (animecix.tv) uzerinden Turkce altyazili ve dublajli anime akislari.",
       "version": "1.0.0",
       "author": "AnimeciX Scraper",
       "supportedTypes": [
@@ -33,7 +33,7 @@
     {
       "id": "superfilmizle",
       "name": "SuperFilmIzle",
-      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce film, dizi ve anime akislari. Pilavyer ve embed oynaticilarini HLS (m3u8) olarak cozer, Turkce altyazilari destekler.",
+      "description": "SuperFilmIzle (superfilmizle2.icu) uzerinden Turkce film ve dizi akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "SuperFilmIzle Scraper",
       "supportedTypes": [
@@ -56,7 +56,7 @@
     {
       "id": "filmizyon",
       "name": "FilmIzyon",
-      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce film, dizi ve anime akislari. Vixolity oynaticisini cozer, HLS (m3u8) master playlist ve altyazi izlerini destekler.",
+      "description": "FilmIzyon (filmizyon.net) uzerinden Turkce film ve dizi akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "FilmIzyon Scraper",
       "supportedTypes": [
@@ -79,7 +79,7 @@
     {
       "id": "cizgimax",
       "name": "ÇizgiMax",
-      "description": "CizgiMax (cizgimax.online) uzerinden Turkce cizgi film, anime ve dizi akislari. Dzen, Sibnet, np ve VidMoly oynaticilarini HLS/MP4 olarak cozer, Turkce altyazi izlerini destekler.",
+      "description": "CizgiMax (cizgimax.online) uzerinden Turkce cizgi film ve anime akislari (m3u8/mp4, altyazi).",
       "version": "1.0.0",
       "author": "CizgiMax Scraper",
       "supportedTypes": [
@@ -104,7 +104,7 @@
     {
       "id": "hdfilmdelisi",
       "name": "HDFilmDelisi",
-      "description": "HDFilmDelisi (hdfilmdelisi1.com) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari. Vixolity oynatici zincirini (embed token -> AYAR -> HLS8 master) cozer, coklu kalite ve tr/en altyazi izlerini destekler. v1.0.2: /api/search engellendigi icin arama sitemap katalogu yedegi ile yapilir; JSON-LD dogrulamasi tutmazsa en iyi aday dogrulanmadan kullanilir ve sitemap'te olmayan yeni icerik icin ad'den slug tahmini ile sayfa dogrudan denenir. Tek bir sitemap sayfasi duse bile katalog kismen yuklenir; 403 alan arama ucu sonraki isteklerde atlanir.",
+      "description": "HDFilmDelisi (hdfilmdelisi1.com) uzerinden Turkce dublajli ve altyazili film, dizi ve anime akislari (m3u8, altyazi).",
       "version": "1.0.2",
       "author": "HDFilmDelisi Scraper",
       "supportedTypes": [
@@ -129,7 +129,7 @@
     {
       "id": "powersinema",
       "name": "PowerSinema",
-      "description": "PowerSinema m3u listesi uzerinden Turkce dublajli ve altyazili film ve dizi akislari. Eslestirme tamamen IMDb kimligi uzerinden birebir yapilir (baslik benzerligi kullanilmaz, yanlis kaynak karisikligi olmaz). Vixolity HLS8 master playlist coklu kalite, tr/en cift ses kanali ve altyazi izlerini destekler.",
+      "description": "PowerSinema m3u listesi uzerinden IMDb eslesmeli Turkce film ve dizi akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "PowerSinema Scraper",
       "supportedTypes": [
@@ -154,7 +154,7 @@
     {
       "id": "jetfilmizle",
       "name": "JetFilmIzle",
-      "description": "JetFilmizle (jetfilmizle2.biz) uzerinden Turkce film, dizi ve anime akislari. Izleme sayfasindaki data-pv slug'i provider s.php uzerinden window.__PLAYER__ config'ine (HLS master + token + altyazilar) cozulur; token IP'ye baglidir ve istekler izleme sayfasi origini referer'i ile gonderilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "description": "JetFilmizle (jetfilmizle2.biz) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "JetFilmIzle Scraper",
       "supportedTypes": [
@@ -179,7 +179,7 @@
     {
       "id": "filmmodu",
       "name": "Filmmodu",
-      "description": "Filmmodu (filmmodu.cafe) uzerinden Turkce film, dizi ve anime akislari. Izleme sayfasindaki data-pv slug'i Pilavyer provider s.php uzerinden window.__PLAYER__ config'ine (HLS master + token + altyazilar) cozulur; film sayfalari play2.pilavyerplay.top, dizi/anime sayfalari pilavyerplay.top hostunu kullanir, provider istekleri izleme sayfasi origini referer'i ile gonderilir ve token IP'ye baglidir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "description": "Filmmodu (filmmodu.cafe) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "Filmmodu Scraper",
       "supportedTypes": [
@@ -204,7 +204,7 @@
     {
       "id": "filmizlebaba",
       "name": "FilmIzleBaba",
-      "description": "FilmIzleBaba (filmizlebabam.click) uzerinden Turkce film, dizi ve anime akislari. Izleme/bolum sayfasindaki data-pv slug'i Pilavyer provider s.php uzerinden window.__PLAYER__ config'ine (HLS master + token + altyazilar) cozulur; data-pv bulunamazsa vidara.to/api/stream yedegi kullanilir. Token IP'ye baglidir ve istekler izleme sayfasi origini referer'i ile gonderilir. Master'da tr/en cift ses kanali vardir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "description": "FilmIzleBaba (filmizlebabam.click) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8, tr/en ses ve altyazi).",
       "version": "1.0.0",
       "author": "FilmIzleBaba Scraper",
       "supportedTypes": [
@@ -228,7 +228,7 @@
     {
       "id": "cizgivedizi",
       "name": "CizgiVeDizi",
-      "description": "CizgiVeDizi (cizgivedizi.net) uzerinden Turkce cizgi film, dizi, anime ve film akislari. video_sources.php kaynaklarindaki merkezi cvd-player oynaticisinin bridge anahtari video.cizgivedizi.net/yetki.php uzerinden opak video yoluna (204 + X-CVD-Video-URL) cozulur; dogrudan MP4 akisi Cookie + Referer ile oynatilir. Arama JSON ucu WAF'ta ise /arsiv katalogu yedegi kullanilir. Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur. v1.0.1: video isteklerinde sec-fetch/sec-ch-ua tarayici basliklari + yetki.php cookie kavanozu eklendi (Cloudflare 403 duzeltmesi).",
+      "description": "CizgiVeDizi (cizgivedizi.net) uzerinden Turkce cizgi film, dizi ve film akislari (mp4, altyazi).",
       "version": "1.0.1",
       "author": "CizgiVeDizi Scraper",
       "supportedTypes": [
@@ -253,7 +253,7 @@
     {
       "id": "dizi89",
       "name": "Dizi89",
-      "description": "Dizi89 (dizi89.life) uzerinden Turkce altyazili ve dublajli yabanci dizi, anime ve film akislari. Icerik sayfasindaki iframe ile verilen UxPlayer embed'i obfuscated (atob + CryptoJS AES, OpenSSL Salted) oynatici config'i tasir; provider icerisinde gomulu saf ES5 crypto (MD5 + EVP_BytesToKey + AES-256-CBC, vm kullanilmaz) ile cozulur ve cdn-host uzerindeki master.m3u8 HLS akisi bulunur (720p/1080p, turkish/english ses ve turkce/ingilizce altyazi rendisyonlari master icinde gomulu). Eslesme TMDB tr-TR adlari + yil kapisi (fark > 1 elenir) ile yapilir; IMDB id'ler TMDB /find uzerinden Turkce adla dondurulur.",
+      "description": "Dizi89 (dizi89.life) uzerinden Turkce altyazili ve dublajli yabanci dizi, anime ve film akislari (m3u8, altyazi).",
       "version": "1.0.0",
       "author": "Dizi89 Scraper",
       "supportedTypes": [
