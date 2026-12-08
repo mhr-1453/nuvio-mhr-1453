@@ -82,9 +82,19 @@ const { URL } = require('url');
  * 0) SABİTLER
  * ======================================================================== */
 
-const BASE = 'https://www.hdfilmdiziizle.com';
+const BASE = (process.env.HDDI_BASE || 'https://www.hdfilmdiziizle.com').replace(/\/+$/, '');
 const API_BASE = BASE + '/wp-admin/admin-ajax.php';
 const REST_BASE = BASE + '/wp-json/wp/v2';
+const IS_PUBLIC_HOST = /(^|\.)(hdfilmdiziizle\.com|[a-z0-9-]+\.[a-z]{2,})$/i.test(BASE.replace(/^https?:\/\//, ''));
+
+/* Test/override için değiştirilebilir uçlar (normalde canlı adresler) */
+let API_ENDPOINT = API_BASE;
+let REST_ENDPOINT = REST_BASE;
+function _setEndpoints(next) {
+  if (next.api) API_ENDPOINT = next.api;
+  if (next.rest) REST_ENDPOINT = next.rest;
+  return { api: API_ENDPOINT, rest: REST_ENDPOINT };
+}
 
 const AES_KEY = '0123456789abcdef0123456789abcdef'; // 32 bayt -> AES-256
 const AES_IV = 'abcdef9876543210';                 // 16 bayt
@@ -261,7 +271,12 @@ function isCloudflareBlock(body, status) {
 
 async function httpGet(url, opts) {
   opts = opts || {};
-  const order = opts.channels || CHANNEL_ORDER;
+  let order = opts.channels || CHANNEL_ORDER;
+  // relay'ler sadece herkese açık host'larda anlamlı
+  if (!/^https?:\/\/(www\.)?hdfilmdiziizle\.com/i.test(url)) {
+    order = order.filter(function (c) { return c === 'DIRECT'; });
+    if (!order.length) order = ['DIRECT'];
+  }
   const tries = opts.tries || 2;
   let lastErr = null;
   const seen = [];
@@ -294,7 +309,11 @@ async function httpPost(url, body, opts) {
     Origin: BASE,
     Referer: opts.referer || url,
   }, opts.headers || {});
-  const order = (opts.channels || CHANNEL_ORDER).filter(function (c) { return CHANNELS[c].supportsPost; });
+  let order = (opts.channels || CHANNEL_ORDER).filter(function (c) { return CHANNELS[c].supportsPost; });
+  if (!/^https?:\/\/(www\.)?hdfilmdiziizle\.com/i.test(url)) {
+    order = order.filter(function (c) { return c === 'DIRECT'; });
+    if (!order.length) order = ['DIRECT'];
+  }
   const tries = opts.tries || 2;
   let lastErr = null;
   for (const name of order) {
@@ -777,7 +796,7 @@ function parseDetailHtml(html, url) {
       postId: postId ? parseInt(postId, 10) : null,
       profile: profile,
       singlePlayer: attr(wrapTag, 'data-single-player') === 'true',
-      endpoint: API_BASE,
+      endpoint: API_ENDPOINT,
       actions: { source: 'get_source_url', jetSources: 'get_jet_sources' },
       crypto: { algorithm: 'AES-256-CBC', key: AES_KEY, iv: AES_IV, encoding: 'base64' },
     };
@@ -864,11 +883,11 @@ async function fetchSourceUrl(postId, sourceKey, referer) {
   };
   let res;
   try {
-    res = await httpPost(API_BASE, body, { headers: headers, referer: referer });
+    res = await httpPost(API_ENDPOINT, body, { headers: headers, referer: referer });
   } catch (e) {
     const qs = '?action=get_source_url&post_id=' + encodeURIComponent(postId) +
                '&source=' + encodeURIComponent(sourceKey);
-    res = await httpGet(API_BASE + qs, { headers: { Accept: '*/*' } });
+    res = await httpGet(API_ENDPOINT + qs, { headers: { Accept: '*/*' } });
   }
   const payload = String(res.body || '').trim();
   const plain = decryptPayload(payload);
@@ -888,7 +907,7 @@ async function fetchSourceUrl(postId, sourceKey, referer) {
 async function fetchJetSources(postId, referer) {
   const body = 'action=get_jet_sources&post_id=' + encodeURIComponent(postId);
   try {
-    const res = await httpPost(API_BASE, body, {
+    const res = await httpPost(API_ENDPOINT, body, {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'X-Requested-With': 'XMLHttpRequest',
@@ -936,23 +955,233 @@ function extractStreamsFromHtml(html) {
   return found;
 }
 
-/** Embed adresinden oynatılabilir yayın adreslerini çözer. */
+/** Sağlayıcıya göre gömülü oynatıcı kodundan m3u8 çıkarma kuralları. */
+const PROVIDER_PATTERNS = {
+  vidmoly: [
+    /file\s*:\s*["'](https?:[^"']+\.m3u8[^"']*)["']/i,
+    /sources\s*:\s*\[\s*\{[^}]*?file\s*:\s*["'](https?:[^"']+)["']/i,
+    /["']?hls\s*[:=]\s*["'](https?:[^"']+)["']/i,
+  ],
+  okru: [
+    /["']?hls\s*[:=]\s*["'](https?:[^"']+)["']/i,
+    /metadata["']?\s*:\s*\{[^}]*?["']?urls["']?\s*:\s*\[[^\]]*?["'](https?:[^"']+\.m3u8[^"']*)["']/i,
+    /["']?movie["']?\s*:\s*\{[^}]*?["']?hls["']?\s*:\s*\{[^}]*?["'](https?:[^"']+)["']/i,
+  ],
+  ufilm: [
+    /file\s*:\s*["'](https?:[^"']+\.m3u8[^"']*)["']/i,
+    /sources\s*:\s*\[\s*\{[^}]*?src\s*:\s*["'](https?:[^"']+)["']/i,
+  ],
+  playhd: [
+    /file\s*:\s*["'](https?:[^"']+\.m3u8[^"']*)["']/i,
+    /sources\s*:\s*\[\s*\{[^}]*?(?:file|src)\s*:\s*["'](https?:[^"']+)["']/i,
+  ],
+};
+
+/**
+ * Embed adresinden oynatılabilir yayın adreslerini çözer.
+ * Sağlayıcıya özel kurallar + genel desenler birlikte kullanılır.
+ */
 async function resolveEmbedStreams(embedUrl) {
   if (!embedUrl) return [];
   if (/\.(m3u8|mp4|mpd)(\?|$)/i.test(embedUrl)) {
     const type = /\.m3u8/i.test(embedUrl) ? 'hls' : (/\.mpd/i.test(embedUrl) ? 'dash' : 'mp4');
     return [{ url: embedUrl, type: type, direct: true }];
   }
+  const provider = detectProvider(embedUrl);
   let res;
   try {
     res = await httpGet(embedUrl, { headers: { Accept: 'text/html,*/*' } });
   } catch (e) { return []; }
   let html = res.body || '';
+
+  // gömülü kodları aç: atob / base64 / eval dizileri
+  const chunks = [html];
+  const atobM = /atob\(\s*["']([^"']+)["']\s*\)/g;
+  let m;
+  while ((m = atobM.exec(html))) {
+    try { chunks.push(Buffer.from(m[1], 'base64').toString('utf8')); } catch (e) {}
+  }
+  const b64M = /["']([A-Za-z0-9+/=]{40,})["']/g;
+  while ((m = b64M.exec(html))) {
+    try {
+      const dec = Buffer.from(m[1], 'base64').toString('utf8');
+      if (/https?:\/\//.test(dec)) chunks.push(dec);
+    } catch (e) {}
+  }
+  html = chunks.join('\n');
+
+  const found = extractStreamsFromHtml(html);
+  const rules = PROVIDER_PATTERNS[provider] || [];
+  for (const re of rules) {
+    const hit = re.exec(html);
+    if (hit && hit[1]) {
+      const u = hit[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+      const type = /\.m3u8/i.test(u) ? 'hls' : (/\.mpd/i.test(u) ? 'dash' : (/\.mp4/i.test(u) ? 'mp4' : 'unknown'));
+      if (!found.some(function (f) { return f.url === u; })) found.push({ url: u, type: type });
+    }
+  }
+  return found;
+}
+
+
+/* ===========================================================================
+ * 6b) TARAYICI MODU (Playwright) — Cloudflare/Turnstile'ı tarayıcı çözer
+ * ======================================================================== */
+
+/** Playwright'ı bulur (opsiyonel bağımlılık — kurulu değilse null döner). */
+function loadPlaywright() {
+  const candidates = [
+    'playwright',
+    'playwright-core',
+    '/usr/local/lib/node_modules/playwright',
+    process.env.HDDI_PLAYWRIGHT_PATH || '',
+  ];
+  for (const c of candidates) {
+    if (!c) continue;
+    try { return require(c); } catch (e) {}
+  }
+  return null;
+}
+
+async function resolveViaBrowser(url, sourceKey, opts) {
+  opts = opts || {};
+  const pw = loadPlaywright();
+  if (!pw) {
+    return {
+      ok: false,
+      error: 'Playwright bulunamadı. Düzeltmek için: npm i playwright && npx playwright install chromium ' +
+             '(veya HDDI_COOKIE="cf_clearance=..." ile doğrudan HTTP erişimi kullanın).',
+    };
+  }
+  let browser;
+  const hls = [], dash = [], mp4 = [];
   try {
-    const m = /atob\(["']([^"']+)["']\)/.exec(html);
-    if (m) html += '\n' + Buffer.from(m[1], 'base64').toString('utf8');
-  } catch (e) {}
-  return extractStreamsFromHtml(html);
+    browser = await pw.chromium.launch({
+      headless: opts.headless !== false,
+      args: [
+        '--no-sandbox',
+        '--disable-blink-features=AutomationControlled',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    });
+    const ctx = await browser.newContext({
+      userAgent: UA,
+      viewport: { width: 1366, height: 900 },
+      locale: 'tr-TR',
+      timezoneId: 'Europe/Istanbul',
+      extraHTTPHeaders: { 'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8' },
+    });
+    await ctx.addInitScript(function () {
+      Object.defineProperty(navigator, 'webdriver', { get: function () { return undefined; } });
+      Object.defineProperty(navigator, 'plugins', { get: function () { return [1, 2, 3, 4, 5]; } });
+      window.chrome = { runtime: {}, app: { isInstalled: false } };
+    });
+    const page = await ctx.newPage();
+    page.on('response', function (res) {
+      const u = res.url();
+      if (/\.m3u8(\?|$)/i.test(u)) hls.push(u);
+      else if (/\.mpd(\?|$)/i.test(u)) dash.push(u);
+      else if (/\.mp4(\?|$)/i.test(u) && !/thumb|poster|cover/i.test(u)) mp4.push(u);
+    });
+
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout || 60000 });
+
+    // Cloudflare challenge'ın bitmesini bekle
+    await page.waitForFunction(
+      function () { return !/just a moment|bir dakika|attention required|verify you are human/i.test(document.title); },
+      { timeout: opts.challengeTimeout || 45000 }
+    ).catch(function () {});
+
+    let cfBlocked = false;
+    try {
+      await page.waitForSelector('#playhd-buttons', { timeout: 30000 });
+    } catch (e) {
+      const t = await page.title().catch(function () { return ''; });
+      if (/just a moment|bir dakika|attention required|verify you are human/i.test(t)) {
+        cfBlocked = true;
+        return {
+          ok: false, via: 'browser', cloudflare: true,
+          error: 'Cloudflare doğrulaması tarayıcıda da geçilemedi ("' + t + '"). ' +
+                 'Normal ev/ISP bağlantısı kullanın veya HDDI_COOKIE="cf_clearance=..." verin.',
+        };
+      }
+      throw e;
+    }
+
+    const sources = await page.evaluate(function () {
+      return Array.prototype.map.call(
+        document.querySelectorAll('#playhd-buttons .playhd-btn[data-source]'),
+        function (b) {
+          return {
+            key: b.getAttribute('data-source'),
+            label: (b.textContent || b.getAttribute('aria-label') || '').trim(),
+          };
+        }
+      );
+    });
+
+    const order = sourceKey
+      ? [sourceKey]
+      : sources.map(function (s) { return s.key; })
+          .filter(function (k) { return k && k !== 'fragman_url'; });
+
+    const tried = [];
+    for (const key of order) {
+      tried.push(key);
+      const sel = '#playhd-buttons .playhd-btn[data-source="' + key + '"]';
+      try {
+        await page.click(sel, { timeout: 8000 });
+      } catch (e) { continue; }
+      let embedUrl = null;
+      try {
+        await page.waitForFunction(
+          function () {
+            const f = document.querySelector('#playhd-iframe');
+            return !!(f && f.getAttribute('src'));
+          },
+          { timeout: 20000 }
+        );
+        embedUrl = await page.getAttribute('#playhd-iframe', 'src');
+      } catch (e) { /* iframe oluşmadı */ }
+      if (!embedUrl) continue;
+      await page.waitForTimeout(5000);
+      const streams = [];
+      // iframe içeriğinden de stream çıkar (sağlayıcı JS'te bildiriyor olabilir)
+      for (const fr of page.frames()) {
+        if (fr === page.mainFrame()) continue;
+        if (embedUrl && fr.url() !== embedUrl && fr.url().indexOf(embedUrl.split('?')[0].slice(-24)) === -1) continue;
+        try {
+          const content = await fr.content();
+          extractStreamsFromHtml(content).forEach(function (s) {
+            if (!streams.some(function (x) { return x.url === s.url; })) streams.push(s);
+          });
+        } catch (e) {}
+      }
+      hls.forEach(function (u) { streams.push({ url: u, type: 'hls' }); });
+      dash.forEach(function (u) { streams.push({ url: u, type: 'dash' }); });
+      mp4.forEach(function (u) { streams.push({ url: u, type: 'mp4' }); });
+      if (streams.length || sourceKey) {
+        return {
+          ok: true,
+          via: 'browser',
+          source: { key: key },
+          embedUrl: embedUrl,
+          provider: detectProvider(embedUrl, key),
+          streams: streams,
+          m3u8: (streams.filter(function (s) { return s.type === 'hls'; })[0] || {}).url || null,
+          mp4: (streams.filter(function (s) { return s.type === 'mp4'; })[0] || {}).url || null,
+          mpd: (streams.filter(function (s) { return s.type === 'dash'; })[0] || {}).url || null,
+          sources: sources,
+          tried: tried,
+        };
+      }
+    }
+    return { ok: false, via: 'browser', error: 'Tarayıcıda yayın adresi yakalanamadı', tried: tried, sources: sources };
+  } catch (e) {
+    return { ok: false, via: 'browser', error: 'Tarayıcı hatası: ' + (e && e.message ? e.message : String(e)) };
+  } finally {
+    if (browser) { try { await browser.close(); } catch (e) {} }
+  }
 }
 
 /* ===========================================================================
@@ -967,7 +1196,7 @@ async function getPage(url, opts) {
 /** Arama: once REST (/wp-json/wp/v2/search), gerekirse HTML (/?s=) */
 async function search(query, opts) {
   opts = opts || {};
-  const restUrl = REST_BASE + '/search?search=' + encodeURIComponent(query) + '&per_page=20';
+  const restUrl = REST_ENDPOINT + '/search?search=' + encodeURIComponent(query) + '&per_page=20';
   try {
     const page = await getPage(restUrl, opts);
     const data = JSON.parse(page.html);
@@ -1033,7 +1262,7 @@ async function listByType(type, opts) {
   if (!items.length) {
     // HTML boşsa REST listesine düş
     try {
-      const rest = await getPage(REST_BASE + '/' + type + '?per_page=20&page=' + page +
+      const rest = await getPage(REST_ENDPOINT + '/' + type + '?per_page=20&page=' + page +
         '&_fields=id,slug,link,title', opts);
       const data = JSON.parse(rest.html);
       if (Array.isArray(data)) {
@@ -1118,6 +1347,9 @@ async function getSources(url, opts) {
 
 /** Bir kaynağı çözer: embed adresi + (mümkünse) m3u8/mp4. */
 async function resolveSource(url, sourceKey, opts) {
+  opts = opts || {};
+  if (opts.browser) return resolveViaBrowser(url, sourceKey, opts);
+
   const d = await getDetail(url, opts);
   const src = d.sources.filter(function (s) { return s.key === sourceKey; })[0];
   if (!src) {
@@ -1128,7 +1360,14 @@ async function resolveSource(url, sourceKey, opts) {
     throw new Error('Oynatıcı post id bulunamadı (sayfa yapısı değişmiş olabilir).');
   }
   const r = await fetchSourceUrl(d.player.postId, sourceKey, d.url);
-  if (!r.ok) return { ok: false, source: src, error: r.error };
+  if (!r.ok) {
+    if (opts.fallbackBrowser !== false) {
+      const br = await resolveViaBrowser(url, sourceKey, opts);
+      if (br.ok) return br;
+      return { ok: false, source: src, error: r.error, browserError: br.error };
+    }
+    return { ok: false, source: src, error: r.error };
+  }
   const streams = await resolveEmbedStreams(r.url);
   return {
     ok: true,
@@ -1145,6 +1384,9 @@ async function resolveSource(url, sourceKey, opts) {
 
 /** Otomatik: öncelik sırasına göre ilk çalışan kaynağı çözer. */
 async function resolveStream(url, opts) {
+  opts = opts || {};
+  if (opts.browser) return resolveViaBrowser(url, opts.source || null, opts);
+
   const d = await getDetail(url, opts);
   const tried = [];
   if (!d.player || !d.player.postId) return { ok: false, error: 'Oynatıcı yok', detail: d };
@@ -1170,6 +1412,11 @@ async function resolveStream(url, opts) {
       }
     } catch (e) {}
   }
+  if (opts.fallbackBrowser !== false) {
+    const br = await resolveViaBrowser(url, opts.source || null, opts);
+    if (br.ok) return br;
+    return { ok: false, error: 'Çalışan kaynak bulunamadı', tried: tried, browserError: br.error, detail: d };
+  }
   return { ok: false, error: 'Çalışan kaynak bulunamadı', tried: tried, detail: d };
 }
 
@@ -1187,13 +1434,159 @@ async function getEpisodes(url, opts) {
 
 /** REST API ile detay (yedek yol). */
 async function getViaRest(idOrSlug, type, opts) {
-  const url = REST_BASE + '/' + (type || 'film') + '/' + idOrSlug;
+  const url = REST_ENDPOINT + '/' + (type || 'film') + '/' + idOrSlug;
   const page = await getPage(url, opts);
   try {
     return JSON.parse(page.html);
   } catch (e) {
     throw new Error('REST yanıtı JSON değil: ' + String(page.html).slice(0, 140));
   }
+}
+
+
+/**
+ * Erişim teşhisi: hangi kanal çalışıyor, admin-ajax'a ulaşılabiliyor mu,
+ * tarayıcı modu hazır mı?
+ */
+async function doctor(url) {
+  const target = url || (BASE + '/film/resident-evil-2026-hd-30/');
+  const report = { base: BASE, target: target, channels: [], ajax: null, browser: null, advice: [] };
+
+  for (const name of CHANNEL_ORDER) {
+    const ch = CHANNELS[name];
+    if (!ch) continue;
+    const entry = { channel: name, ok: false };
+    try {
+      const res = await ch.fetch(target, { method: 'GET' });
+      entry.status = res.status;
+      entry.bytes = (res.body || '').length;
+      entry.cloudflare = isCloudflareBlock(res.body, res.status);
+      entry.ok = res.status >= 200 && res.status < 400 && !entry.cloudflare;
+      if (entry.ok) {
+        const d = parseDetailHtml(res.body, target);
+        entry.title = d.title;
+        entry.sources = d.sources.length;
+        entry.postId = d.player && d.player.postId;
+      }
+    } catch (e) { entry.error = String(e.message || e).slice(0, 120); }
+    report.channels.push(entry);
+  }
+
+  const good = report.channels.filter(function (c) { return c.ok; });
+  if (!good.length) {
+    report.advice.push('Hiçbir kanal temiz HTML alamadı. HDDI_COOKIE="cf_clearance=..." kullanın veya tarayıcı modunu deneyin.');
+  }
+
+  // admin-ajax POST denemesi
+  try {
+    const probe = await httpPost(API_ENDPOINT, 'action=get_source_url&post_id=1&source=ufilm_url', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest', Origin: BASE, Referer: target },
+    });
+    report.ajax = { ok: true, bytes: (probe.body || '').length, sample: String(probe.body || '').slice(0, 40) };
+    if (!probe.body || probe.body === '0' || probe.body === 'error') {
+      report.advice.push('admin-ajax yanıtı "' + String(probe.body).slice(0, 20) + '" — kaynak çözümü çalışmayabilir (CF/WAF veya eksik meta).');
+    }
+  } catch (e) {
+    report.ajax = { ok: false, error: String(e.message || e).slice(0, 160) };
+    report.advice.push('admin-ajax POST engellendi: ' + String(e.message || e).slice(0, 120));
+  }
+
+  report.browser = {
+    playwright: !!loadPlaywright(),
+    hint: loadPlaywright()
+      ? 'Tarayıcı modu hazır: stream <url> --browser'
+      : 'Playwright yok: npm i playwright && npx playwright install chromium',
+  };
+  return report;
+}
+
+
+/**
+ * Protokol uçtan uca testi — yerel mock sunucu üzerinde, ağ gerektirmez.
+ * admin-ajax POST -> AES çözme -> embed -> m3u8 zincirini doğrular.
+ */
+async function e2eSelfcheck() {
+  const results = [];
+  const httpMod = require('http');
+  const KEY = '0123456789abcdef0123456789abcdef';
+  const IV = 'abcdef9876543210';
+  let port = 0;
+
+  const server = httpMod.createServer(function (req, res) {
+    let body = '';
+    req.on('data', function (c) { body += c; });
+    req.on('end', function () {
+      if (req.url.indexOf('/admin-ajax') !== -1) {
+        const p = new URLSearchParams(body);
+        if (p.get('action') === 'get_source_url' && p.get('post_id') && p.get('source')) {
+          const c = crypto.createCipheriv('aes-256-cbc', Buffer.from(KEY), Buffer.from(IV));
+          const target = 'http://127.0.0.1:' + port + '/embed/' + p.get('source') + '.html';
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(Buffer.concat([c.update(Buffer.from(target, 'utf8')), c.final()]).toString('base64'));
+          return;
+        }
+        res.writeHead(200); res.end('error');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><body>mock</body></html>');
+    });
+  });
+
+  port = await new Promise(function (resolve) {
+    server.listen(0, '127.0.0.1', function () { resolve(server.address().port); });
+  });
+
+  _setEndpoints({
+    api: 'http://127.0.0.1:' + port + '/wp-admin/admin-ajax.php',
+    rest: 'http://127.0.0.1:' + port + '/wp-json/wp/v2',
+  });
+
+  try {
+    const r = await fetchSourceUrl('4242', 'ufilm_url', 'http://127.0.0.1:' + port + '/film/mock/');
+    results.push({
+      test: 'admin-ajax POST + AES-256 çözme (uçtan uca)',
+      pass: !!r.ok && /\/embed\/ufilm_url\.html$/.test(r.url),
+      info: r.url || r.error,
+    });
+
+    const providerHtml = '<script>var player={file:"https://cdn.x.com/hls/master.m3u8",sources:[{file:"https://cdn.x.com/hls/720.m3u8"}]};</script>';
+    const st = extractStreamsFromHtml(providerHtml);
+    results.push({
+      test: 'sağlayıcı sayfasından m3u8 çıkarımı',
+      pass: st.some(function (s) { return s.type === 'hls' && /master\.m3u8/.test(s.url); }),
+      info: st.map(function (s) { return s.url; }).join(' | '),
+    });
+
+    const bad = decryptPayload('error');
+    const zero = decryptPayload('0');
+    results.push({
+      test: 'hatalı/boş yanıt reddi',
+      pass: bad === null && zero === null,
+      info: String(bad) + '/' + String(zero),
+    });
+
+    const fixtureHtml = [
+      '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Movie","name":"E2E Film (2026)","duration":"PT1H35M","genre":["Korku"]}</script>',
+      '<div class="phd-single-meta"><div class="phd-meta-item phd-imdb-badge"> IMDb 8.4 </div>',
+      '<div class="phd-meta-item"><span class="dashicons dashicons-clock"></span> 95 dk </div></div>',
+      '<div id="playhd-buttons" data-jet-post-id="4242" data-source-profile="film">',
+      '<button class="playhd-btn" data-source="ufilm_url"><span class="playhd-source-name">UHD</span></button></div>',
+    ].join('');
+    const parsed = parseDetailHtml(fixtureHtml, 'http://127.0.0.1:' + port + '/film/e2e/');
+    results.push({
+      test: 'sayfa ayrıştırma (başlık/puan/kaynak)',
+      pass: parsed.title === 'E2E Film (2026)' && parsed.imdb.rating === 8.4 &&
+            parsed.sources.length === 1 && parsed.sources[0].key === 'ufilm_url',
+      info: parsed.title + ' | ' + parsed.imdb.rating + ' | ' + parsed.sources.length,
+    });
+  } catch (e) {
+    results.push({ test: 'uçtan uca test', pass: false, info: String(e.message || e) });
+  } finally {
+    server.close();
+    _setEndpoints({ api: API_BASE, rest: REST_BASE });
+  }
+  return results;
 }
 
 /* ===========================================================================
@@ -1259,6 +1652,9 @@ async function selfcheck() {
   const fixed = deRelay('https://www-hdfilmdiziizle-com.translate.goog/film/x/?_x_tr_sl=tr&_x_tr_tl=en&_x_tr_hl=en');
   results.push({ test: 'relay URL normalizasyonu', pass: fixed.indexOf(BASE + '/film/x/') === 0, info: fixed });
 
+  const e2e = await e2eSelfcheck();
+  results.push.apply(results, e2e);
+
   const ok = results.every(function (r) { return r.pass; });
   console.log(JSON.stringify({ ok: ok, results: results }, null, 2));
   return ok;
@@ -1285,7 +1681,8 @@ const HELP = [
   '  detail <url>                   Detay + metadata + kaynak listesi',
   '  episodes <dizi-url>            Sezon / bolum listesi',
   '  sources <url>                  Oynatici kaynak anahtarlari',
-  '  stream <url> [kaynak]          Kaynagi coz (embed + m3u8)',
+  '  stream <url> [kaynak]          Kaynagi coz (embed + m3u8)  [--browser] [--no-browser]',
+  '  doctor [url]                    Erisim teshisi (kanal / ajax / tarayici)',
   '  selfcheck                      Cevrimdisi dogrulama',
   '',
   'Ortam:',
@@ -1331,9 +1728,19 @@ async function main() {
       out(await getSources(rest[0]));
       break;
     case 'stream':
-      if (!rest[0]) { console.error('Kullanim: stream <url> [kaynak]'); process.exit(1); }
-      out(rest[1] ? await resolveSource(rest[0], rest[1]) : await resolveStream(rest[0]));
+      if (!rest[0]) { console.error('Kullanim: stream <url> [kaynak] [--browser] [--no-browser]'); process.exit(1); }
+      {
+        const browser = process.argv.indexOf('--browser') !== -1;
+        const noBrowser = process.argv.indexOf('--no-browser') !== -1;
+        const opts = { browser: browser, fallbackBrowser: !noBrowser };
+        const key = rest[1] && rest[1].indexOf('--') !== 0 ? rest[1] : null;
+        out(key ? await resolveSource(rest[0], key, opts) : await resolveStream(rest[0], opts));
+      }
       break;
+    case 'doctor': {
+      out(await doctor(rest[0]));
+      break;
+    }
     case 'selfcheck':
       process.exit((await selfcheck()) ? 0 : 1);
       break;
@@ -1366,6 +1773,11 @@ module.exports = {
   getEpisodes: getEpisodes,
   resolveSource: resolveSource,
   resolveStream: resolveStream,
+  resolveViaBrowser: resolveViaBrowser,
+  loadPlaywright: loadPlaywright,
+  doctor: doctor,
+  _setEndpoints: _setEndpoints,
+  e2eSelfcheck: e2eSelfcheck,
   getViaRest: getViaRest,
   fetchSourceUrl: fetchSourceUrl,
   fetchJetSources: fetchJetSources,
@@ -1380,3 +1792,316 @@ module.exports = {
   httpPost: httpPost,
   selfcheck: selfcheck,
 };
+
+/* ===========================================================================
+ * 7) NUVIO ADAPTASYONU — getStreams(id, mediaType, season, episode)
+ * ---------------------------------------------------------------------------
+ * Nuvio sozlesmesi: module.exports.getStreams(id, mediaType, season, episode)
+ *   -> Promise<[{name, title, url, quality, size, headers, subtitles}]>
+ * Motor TMDB/IMDB kimligini verir; burada site aramasi + ad benzerligi +
+ * yil kapisi ile eslesme yapilir; film icin film sayfasi, dizi icin hedef
+ * sezon/bolum sayfasi resolveStream ile akislara cevrilir.
+ * ======================================================================== */
+
+const NUVIO_TMDB_KEY = '439c478a771f35c05022f9feabcca01c';
+const NUVIO_TMDB_BASE = 'https://api.themoviedb.org/3';
+const NUVIO_CINEMETA_BASE = 'https://v3-cinemeta.strem.io/';
+const NUVIO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+function nuvioNormalize(s) {
+  return String(s || '')
+    .toLocaleLowerCase('tr')
+    .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function nuvioDice(a, b) {
+  a = nuvioNormalize(a);
+  b = nuvioNormalize(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
+  const map = {};
+  for (let i = 0; i < a.length - 1; i++) {
+    const g = a.substr(i, 2);
+    map[g] = (map[g] || 0) + 1;
+  }
+  let hit = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const g = b.substr(i, 2);
+    if (map[g]) { hit++; map[g]--; }
+  }
+  return (2 * hit) / (2 * (a.length - 1) + 2 * (b.length - 1));
+}
+
+async function nuvioFetchJson(url) {
+  const res = await httpGet(url, { headers: { Accept: 'application/json' } });
+  if (!res || res.status !== 200) throw new Error('HTTP ' + (res ? res.status : '?'));
+  return JSON.parse(res.body);
+}
+
+/** TMDB meta. IMDB id ise /find uzerinden TMDB kimligine cevrilir. */
+async function nuvioTmdbMeta(id, wantType) {
+  const type = wantType === 'movie' ? 'movie' : 'tv';
+  if (/^tt\d+$/i.test(String(id))) {
+    const j = await nuvioFetchJson(NUVIO_TMDB_BASE + '/find/' + encodeURIComponent(String(id)) +
+      '?api_key=' + NUVIO_TMDB_KEY + '&external_source=imdb_id&language=tr-TR');
+    const primary = wantType === 'movie' ? (j.movie_results || []) : (j.tv_results || []);
+    const alt = wantType === 'movie' ? (j.tv_results || []) : (j.movie_results || []);
+    const hit = primary[0] || alt[0];
+    if (!hit || !hit.id) throw new Error('TMDB find bos: ' + id);
+    return nuvioTmdbMeta(hit.id, wantType);
+  }
+  const j = await nuvioFetchJson(NUVIO_TMDB_BASE + '/' + type + '/' + encodeURIComponent(String(id)) +
+    '?api_key=' + NUVIO_TMDB_KEY + '&language=tr-TR');
+  const names = [j.name || j.title];
+  if (j.original_name) names.push(j.original_name);
+  if (j.original_title) names.push(j.original_title);
+  const date = j.first_air_date || j.release_date || '';
+  return { names: names.filter(Boolean), year: parseInt(String(date).substring(0, 4), 10) || null };
+}
+
+/** Cinemeta yedegi (TMDB ulasilamazsa). */
+async function nuvioCinemetaMeta(id, wantType) {
+  const types = wantType === 'movie' ? ['movie', 'series'] : ['series', 'movie'];
+  let lastErr = null;
+  for (const t of types) {
+    try {
+      const j = await nuvioFetchJson(NUVIO_CINEMETA_BASE + t + '/' + encodeURIComponent(String(id)) + '.json');
+      const meta = j.meta || {};
+      const names = [meta.name];
+      if (meta.originalName) names.push(meta.originalName);
+      if (meta.aliases && meta.aliases.length) {
+        for (const a of meta.aliases.slice(0, 5)) names.push(a);
+      }
+      const clean = names.filter(Boolean);
+      if (clean.length) {
+        const year = meta.releaseInfo ? parseInt(String(meta.releaseInfo).substring(0, 4), 10) || null : null;
+        return { names: clean, year: year };
+      }
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Cinemeta kaydi yok: ' + id);
+}
+
+async function nuvioMeta(id, wantType) {
+  try {
+    return await nuvioTmdbMeta(id, wantType);
+  } catch (e) {
+    return await nuvioCinemetaMeta(id, wantType);
+  }
+}
+
+/** HTML entity'leri cozer (REST basliklari &#8217; gibi kodlanir). */
+function nuvioDecodeEntities(s) {
+  return String(s || '')
+    .replace(/&#x([0-9a-f]+);/gi, function (all, h) {
+      try { return String.fromCodePoint(parseInt(h, 16)); } catch (e) { return ' '; }
+    })
+    .replace(/&#(\d+);/g, function (all, d) {
+      try { return String.fromCodePoint(parseInt(d, 10)); } catch (e) { return ' '; }
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+/** Site aramasi: tum adlar denenir, sonuclar url'e gore tekrarsiz toplanir. */
+async function nuvioCandidates(names, wantType) {
+  const seen = {};
+  const out = [];
+  for (const name of names) {
+    if (!name) continue;
+    let res;
+    try { res = await search(name); } catch (e) { continue; }
+    for (const it of (res.results || [])) {
+      if (!it || !it.url || !it.title) continue;
+      if (/\/bolum\//i.test(it.url)) continue;
+      if (seen[it.url]) continue;
+      seen[it.url] = true;
+      out.push({ title: nuvioDecodeEntities(it.title), url: it.url, subtype: it.subtype || null, score: 0 });
+    }
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/** Ad benzerligi + tur uyumu puanlama ve siralama. */
+function nuvioScoreCandidates(cands, names, wantType) {
+  for (const c of cands) {
+    let score = 0;
+    for (const n of names) {
+      if (!n) continue;
+      const eq = nuvioNormalize(c.title) === nuvioNormalize(n);
+      const sim = nuvioDice(c.title, n);
+      score = Math.max(score, eq ? 100 : sim * 95);
+    }
+    const isFilm = /\/film\//i.test(c.url) || c.subtype === 'film';
+    const isDizi = /\/dizi\//i.test(c.url) || c.subtype === 'dizi';
+    if (wantType === 'movie' && isFilm) score += 5;
+    if (wantType === 'tv' && isDizi) score += 5;
+    c.score = score;
+  }
+  cands.sort(function (a, b) { return b.score - a.score; });
+  return cands;
+}
+
+/** Sezon/bolum listesinden hedef bolum URL'sini secer. */
+function nuvioPickEpisode(detail, s, e) {
+  const seasons = (detail && detail.seasons) || [];
+  const byNo = function (sn) {
+    return seasons.filter(function (x) { return x.number === sn; })[0] || null;
+  };
+  const withEp = function (season, en) {
+    if (!season || !season.episodes) return null;
+    return season.episodes.filter(function (x) { return x.number === en; })[0] || null;
+  };
+  let ep = withEp(byNo(s), e);
+  if (!ep) {
+    for (const season of seasons) { ep = withEp(season, e); if (ep) break; }
+  }
+  if (!ep) {
+    const season = byNo(s);
+    if (season && season.episodes && season.episodes[e - 1]) ep = season.episodes[e - 1];
+  }
+  if (!ep) {
+    for (const season of seasons) {
+      if (season.episodes && season.episodes[e - 1]) { ep = season.episodes[e - 1]; break; }
+    }
+  }
+  return ep ? ep.url : null;
+}
+
+/** Zaman asimli bekleme: tek bir deneme tum zinciri asamaz. */
+function nuvioWithTimeout(p, ms, label) {
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () { reject(new Error('TIMEOUT: ' + label)); }, ms);
+    p.then(function (v) { clearTimeout(timer); resolve(v); },
+      function (e) { clearTimeout(timer); reject(e); });
+  });
+}
+
+const NUVIO_DETAIL_TIMEOUT = 30000;
+const NUVIO_AJAX_TIMEOUT = 12000;
+const NUVIO_EMBED_TIMEOUT = 15000;
+const NUVIO_MAX_SOURCES = 4;
+
+/**
+ * Sinitirili cozum: onceki kaynak sirasina gore en fazla NUVIO_MAX_SOURCES
+ * kaynak denenir, her adim zaman asimina tabidir (resolveStream 14 kaynagi
+ * sinirsiz denedigi icin motor tarafinda asilmaz).
+ */
+async function nuvioResolveDetail(detail) {
+  if (!detail || !detail.player || !detail.player.postId ||
+    !detail.sources || !detail.sources.length) {
+    return { ok: false, error: 'oynatici/kaynak yok' };
+  }
+  let tried = 0;
+  for (const s of detail.sources) {
+    if (s.key === 'fragman_url') continue;
+    if (tried >= NUVIO_MAX_SOURCES) break;
+    tried++;
+    let r;
+    try {
+      r = await nuvioWithTimeout(
+        fetchSourceUrl(detail.player.postId, s.key, detail.url),
+        NUVIO_AJAX_TIMEOUT, 'ajax:' + s.key);
+    } catch (e) { continue; }
+    if (!r || !r.ok || !r.url) continue;
+    let streams;
+    try {
+      streams = await nuvioWithTimeout(
+        resolveEmbedStreams(r.url),
+        NUVIO_EMBED_TIMEOUT, 'embed:' + s.key);
+    } catch (e) { continue; }
+    if (streams && streams.length) {
+      return {
+        ok: true,
+        source: s,
+        postId: detail.player.postId,
+        embedUrl: r.url,
+        provider: r.provider,
+        streams: streams,
+      };
+    }
+  }
+  return { ok: false, error: 'calisan kaynak bulunamadi', tried: tried };
+}
+
+function nuvioMakeStream(resolved, st, mediaTitle) {
+  const provLabel = resolved.provider || (resolved.source && resolved.source.key) || 'kaynak';
+  const typeLabel = st.type === 'mp4' ? 'MP4' : st.type === 'dash' ? 'DASH' : 'HLS';
+  return {
+    name: '⌜ HdFilmDiziIzle ⌟ | ' + provLabel + ' | ' + typeLabel,
+    title: mediaTitle,
+    url: st.url,
+    quality: 'auto',
+    size: 'Unknown',
+    headers: {
+      'User-Agent': NUVIO_UA,
+      'Referer': resolved.embedUrl || BASE + '/',
+    },
+    subtitles: [],
+  };
+}
+
+/** Nuvio ana girisi. */
+async function getStreams(id, mediaType, season, episode) {
+  const mt = String(mediaType || '');
+  if (!id || (mt.indexOf('movie') === -1 && mt.indexOf('tv') === -1 &&
+    mt.indexOf('series') === -1 && mt.indexOf('anime') === -1)) return [];
+  const wantType = mt.indexOf('movie') !== -1 ? 'movie' : 'tv';
+
+  let meta;
+  try { meta = await nuvioMeta(id, wantType); } catch (e) { return []; }
+  if (!meta || !meta.names || !meta.names.length) return [];
+
+  const cands = nuvioScoreCandidates(await nuvioCandidates(meta.names, wantType), meta.names, wantType);
+  if (!cands.length) return [];
+  // sahte eslesme korumasi: aday cok zayifsa yanlis icerik oynatmamak icin bos don
+  if (cands.length === 1 && cands[0].score < 30) return [];
+  if (cands[0].score < 55) return [];
+
+  const s = parseInt(season, 10) || 1;
+  const e = parseInt(episode, 10) || 1;
+
+  for (const c of cands.slice(0, 4)) {
+    let detail;
+    try {
+      detail = await nuvioWithTimeout(getDetail(c.url), NUVIO_DETAIL_TIMEOUT, 'detail:' + c.url);
+    } catch (err) { continue; }
+    // yil kapisi: iki tarafin yili da biliniyorsa fark > 1 elenir
+    if (meta.year && detail.year && Math.abs(detail.year - meta.year) > 1) continue;
+
+    let targetUrl = c.url;
+    let targetDetail = detail;
+    if (wantType === 'tv') {
+      targetUrl = nuvioPickEpisode(detail, s, e);
+      if (!targetUrl) continue;
+      try {
+        targetDetail = await nuvioWithTimeout(getDetail(targetUrl), NUVIO_DETAIL_TIMEOUT, 'bolum:' + targetUrl);
+      } catch (err) { continue; }
+    }
+
+    let r;
+    try { r = await nuvioResolveDetail(targetDetail); } catch (err) { continue; }
+    if (!r || !r.ok || !r.streams || !r.streams.length) continue;
+
+    const mediaTitle = (detail.title || c.title || '') +
+      (wantType === 'tv' ? ' S' + s + 'E' + (e < 10 ? '0' + e : e) : '');
+    const out = [];
+    for (const st of r.streams) {
+      if (!st || !st.url || st.type === 'unknown') continue;
+      out.push(nuvioMakeStream(r, st, mediaTitle));
+    }
+    if (out.length) return out;
+  }
+  return [];
+}
+
+module.exports.getStreams = getStreams;
