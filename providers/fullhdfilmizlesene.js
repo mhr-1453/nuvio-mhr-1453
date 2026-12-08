@@ -655,7 +655,7 @@ function parseScxRaw(html) {
 function parseDetail(html, url) {
   var ld = findJsonLd(html) || {};
   var h1 = grab(html, /<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']* ["\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
+  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']*["\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
   var title = stripTags(h1) || ld.name || metaContent(html, 'og:title') || '';
   var altTitle = stripTags(h2) || ld.alternateName || null;
 
@@ -672,7 +672,7 @@ function parseDetail(html, url) {
 
   return {
     url: url,
-    slug: (String(url).match(/\/film\/([^\/?#]+)/) || [])[1] || null,
+    slug: (String(url).match(/\/film\/([^/?#]+)/) || [])[1] || null,
     title: title,
     originalTitle: (altTitle && altTitle !== title) ? altTitle : null,
     description: description,
@@ -702,7 +702,7 @@ function parseFilmList(html) {
     var a = /<a[^>]*class=["'][^"']*\btt\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(li);
     if (!a) continue;
     var href = decodeEntities(a[1]);
-    var slug = (href.match(/\/film\/([^\/?#]+)/) || [])[1] || null;
+    var slug = (href.match(/\/film\/([^/?#]+)/) || [])[1] || null;
     var title = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-title\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)) ||
       stripTags(a[2]);
     var kt = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bkt\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || '');
@@ -1612,7 +1612,7 @@ function resolveOne(src, cfg, pageUrl, mediaTitle, logPrefix) {
   });
 }
 
-/** Film sayfasindaki kaynaklari Nuvio akislarina cevirir. */
+/** Film sayfasindaki kaynaklari Nuvio akislara cevirir. */
 function pageToStreams(html, pageUrl, mediaTitle, logPrefix) {
   var cfg = parsePlayerConfig(html);
   var sources = parseEmbeddedSources(html);
