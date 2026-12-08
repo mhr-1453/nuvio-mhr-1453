@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.27.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve FullHDFilmizlesene (fullhdfilmizlesene.now) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.27.1",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve FullHDFilmizlesene (fullhdfilmizlesene.co) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -278,8 +278,8 @@
     {
       "id": "fullhdfilmizlesene",
       "name": "FullHDFilmizlesene",
-      "description": "FullHDFilmizlesene (fullhdfilmizlesene.now) uzerinden Turkce dublajli ve altyazili film akislari. Oynatici zincirini cozer: data-q (v2) XOR sifreli oynatici config'i, scx kaynaklari (ROT13+base64 embed), RapidVid session-init/yerel jeton (q7x) ve packed eval acici; hex kacisli m3u8 ve captions altyazilarini cikarir. Master playlist'te H.264 varyanti tercih edilir, kalite etiketi ve tr/en altyazi izleri desteklenir. 429/5xx isteklerinde uzun geri cekilmeli yeniden deneme ve baslik+YIL eslestirme dogrulamasi (dice >= 75) vardir. v1.0.1: .ajax-data[data-id] bloklari (base64(tersten)+tek bayt XOR, anahtar String(no)+\"ajax\") cozulup icindeki iframe embed ve dogrudan m3u8 adresleri kaynaga eklenir; RapidVid embed 404/engel donerse ayni video kimligi vx/vod/pt/fl/fastly yol adaylarinda sirayla denenir. v1.1.0: guncel scraper ile yeniden derlendi; \"file\" degerleri icin duz URL/hex/packed/av() cozum zinciri (resolveStreamValue), RapidVid av() sifreli blob yerel cozucu (decodeAvBlob), jwSetup kaynak/altyazi listesi, isSubtitleUrl filtresi (vtt/srt/ttml/ass/ssa/sub stream sanilmaz), RapidVid once JETONSUZ denenir, ic ice iframe oynaticilar (4'e kadar) taranir ve toplam cozum suresi sinirlanir.",
-      "version": "1.1.0",
+      "description": "FullHDFilmizlesene (fullhdfilmizlesene.co) uzerinden Turkce dublajli ve altyazili film akislari. v1.2.0: eski .now alan adi olmustur; site tamamen yenilendi. Arama POST /arama/ (action=ajax_search) + GET /arama/?s= yedegi yapilir; film sayfasindaki pdata base64 part'lari (rvali onekli) iframe embedlere acilir (BoosterX/PXPlayer/FXPlayer). BoosterX embed'i parklogic router'ina tarayici parametreleriyle POST atip donen player HTML'inden m3u8 cikarir; router trafik filtresi olarak URL donerse cozum birakilir (Nuvio cihazi TR IP ile baglanmalidir). Eslesme dogrulamasi: TMDB/Cinemeta baslik+yil (dice >= 75) ve sayfa icindeki IMDb kimligi eslesmesi. Eski data-q/scx/RapidVid zinciri kaldirildi.",
+      "version": "1.2.0",
       "author": "FullHDFilmizlesene Scraper",
       "supportedTypes": [
         "movie"
