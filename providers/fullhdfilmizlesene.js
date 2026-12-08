@@ -4,22 +4,55 @@
 // Kaynak: fullhdfilmizlesene-scraper.js (tek dosya Node CLI scraper) Nuvio sozlesmesine
 // birebir JavaScript'e cevirilmistir.
 //
-// v1.2.0 (site tamamen yenilendi):
-//   - Yeni alan adi: fullhdfilmizlesene.now OLU (404); canli site fullhdfilmizlesene.co
-//   - Arama: POST /arama/ (action=ajax_search&arama_kelime=...); yedek GET /arama/?s=...
-//     Sonuc kartlari: <a class="image" href=".../<slug>-izle"> + <h2> baslik,
-//     <span class="orj"> orijinal ad, <span class="box year"> yil
-//   - Film sayfasi: h1 itemprop + JSON-LD (name/alternateName), /yil/<yil> linki ve
-//     sayfa icinde IMDb kimligi (tt...) — eslesme dogrulamasi icin kullanilir
-//   - Oynatici: pdata['prt_<grup><no>'] = '<base64 iframe>'; rvali('BSZtFmcmlGP')
-//     ('PGlmcmFtZSB' = "<iframe ") oneki eksige eklenir, iframe src cikarilir.
-//     Embedler: BoosterX, PXPlayer, FXPlayer, YouTube (fragman — atlanir).
-//   - BoosterX (boosterx.stream/v/<id>): sayfa parklogic router kodu tasir; payload
-//     base64 acilir, tarayici parametreleri eklenir ve router'a POST edilir. Donen
-//     HTML player sayfasi icinden m3u8 cikarilir; router URL dondururse trafik
-//     filtresi uygulanmistir (TR IP'li Nuvio cihazinda player HTML'i beklenir).
-//   - PXPlayer/FXPlayer alan adlari su an oluyor (NXDOMAIN); RapidVid/autcomplete
-//     JSONP akisi kaldirildi.
+// v1.1.0 (guncel fullhdfilmizlesene-scraper.js ile yeniden derlendi):
+//   - resolveStreamValue: "file" degerleri icin duz URL / hex / packed / av() cozum zinciri
+//   - decodeAvBlob + shiftChars + b64ToBin: RapidVid av() sifreli blob yerel cozucu
+//   - parseJwSetup + extractJsonAfter: jwSetup kaynak/altyazi listesi destegi
+//   - isSubtitleUrl: altyazi dosyalari (vtt/srt/ttml/ass/ssa/sub) stream sanilmaz
+//   - extractStreamFromPlayer: av() cagrilari, jwSetup ve unpack sonrasi tarama
+//   - resolveRapidVid: once JETONSUZ deneme, ic ice iframe taramasi (4'e kadar),
+//     toplam cozum suresi siniri (deadline)
+//
+// Site : https://www.fullhdfilmizlesene.now  (Laravel + "flex" temasi; WordPress degil)
+//
+// URL YAPISI
+//   Film     : /film/<slug>/            (orn. /film/the-odyssey-hd/)
+//   Katalog  : /filmizle/<tur>, /yeni-filmler/<n>, /populer-filmler, /trend-filmler ...
+//   Arama    : /autocomplete/q.php?q=<metin>&callback=x (JSONP) + /arama/<metin> yedegi
+//   Poster   : https://img.fullhdfilmizlesene.now/...
+//
+// OYNATICI ZINCIRI (canli sayfa analizinden; CLI scraper ile dogrulandi)
+//   1) Sayfadaki <script data-q="v2...."> -> oynatici config JSON'u
+//      cozme: "v2." sonrasi -> ters cevir -> base64 -> (hostname("www"siz)+"|fmx")
+//      ile XOR: b = (c ^ key[(7i+len) % keyLen] ^ (13i+31)) & 255
+//      -> { u:/player/stats.php, b:<session-init URL>, p:"q7x" (jeton param),
+//           k:"_s7c" (localStorage anahtari), m:"m7c", a:"ru", g:<g>, s:<gizli secret>,
+//           d:180, l:/minx/mxjs.*.js }
+//   2) var scx = {...} her kaynak icin:
+//        tt     : base64            -> saglayici adi ("QXRvbQ==" = "Atom")
+//        sx.t[] : ROT13+base64      -> tek parti embed adresi
+//        sx.p[] : ROT13+base64      -> cok parti embed adresleri
+//      Embed'ler RapidVid (rapidvid.org/vx/<id>) ya da dogrudan .m3u8/.mp4 olabilir.
+//   3) Jeton (q7x) : base64(JSON).suffix ; JSON = {e:bitisTarihi, t:"g", v:2, g, s}
+//      Session-init: POST <cfg.b> body "rbl" (yoksa bos) -> { ok, x } x = jeton.
+//      Donmezse site mantigiyla yerel jeton uretilir (g + s eslesmesi).
+//   4) RapidVid oynatici sayfasi: "file" alani \xNN / hex kacisli m3u8 adresidir;
+//      captions/file/label ciftleri altyazilari verir. Packed (Dean Edwards) eval
+//      bloklari eval'siz (saf JS token degistirme) acilir.
+//   5) m3u8 master playlist: varyantlar (kalite) + EXT-X-MEDIA altyazi izleri;
+//      H.264 (avc1) codec'li varyant tercih edilir.
+//
+// v1.0.1 DEGISIKLIKLERI (yeni CLI scraper analiziyle):
+//   - .ajax-data[data-id] bloklari: bazen oynatici HTML'i scx yerine bu sifreli
+//     bloklardan gelir (base64(tersten) + tek bayt XOR, anahtar String(no)+"ajax").
+//     Bloklar cozulup icindeki iframe embed / dogrudan m3u8 adresleri kaynaga eklenir.
+//   - RapidVid embed 404/engel donerse ayni video kimligi farkli yol oneklerinde de
+//     durabilir: vx/vod/pt/fl/fastly adaylari sirayyla denenir.
+//   - Oynatici config'inin yeni anahtarlari (r, c) bilinmeyen alan olarak atlanir;
+//     jeton akisi (b, p, s, g) degismemistir.
+// NOT: Site yalnizca FILM icerir (bolum/season yapisi yoktur); getStreams'in
+// season/episode parametreleri bu saglayicida kullanilmaz. RapidVid TR-only'dir;
+// kullanici TR IP ile erisir (Nuvio cihazi), sandbox testlerinde embed 404 doner.
 //
 // NUVIO SOZLESMESI: module.exports = { getStreams }
 //   getStreams(id, mediaType, season, episode) -> Promise<[{name,title,url,quality,size,headers,subtitles}]>
@@ -29,9 +62,9 @@
 // (HDFilmDelisi/FilmIzyon eklentileriyle ayni altyapi).
 // ==========================================================================================
 
-var BASE_URL = 'https://fullhdfilmizlesene.co';
-var SITE_HOST = 'fullhdfilmizlesene.co';
-var IMG_BASE = 'https://fullhdfilmizlesene.co';
+var BASE_URL = 'https://www.fullhdfilmizlesene.now';
+var SITE_HOST = 'fullhdfilmizlesene.now'; // XOR anahtarinda "www." atilir
+var IMG_BASE = 'https://img.fullhdfilmizlesene.now';
 var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 var TMDB_API_KEY = '439c478a771f35c05022f9feabcca01c';
 var TMDB_BASE_URL = 'https://api.themoviedb.org/3';
@@ -618,30 +651,28 @@ function parseScxRaw(html) {
   return null;
 }
 
-/** Film detay meta'sini cikarir (baslik + yil + poster + aciklama + IMDb id). */
+/** Film detay meta'sini cikarir (baslik + yil + poster + aciklama). */
 function parseDetail(html, url) {
   var ld = findJsonLd(html) || {};
   var h1 = grab(html, /<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']* ["\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
   var title = stripTags(h1) || ld.name || metaContent(html, 'og:title') || '';
-  title = decodeEntities(String(title).replace(/\s*izle\s*$/i, '').trim());
-  var orj = stripTags(grab(html, /<span[^>]*class=["'][^"']*\borj\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || '');
-  var altTitle = decodeEntities(orj || '') || ld.alternateName || null;
+  var altTitle = stripTags(h2) || ld.alternateName || null;
 
-  var ogImageTag = grab(html, /<meta[^>]+property=["']og:image["'][^>]*>/i);
-  var poster = (ogImageTag ? attr(ogImageTag, 'content') : null) || ld.image || null;
+  var posterTag = grab(html, /<img[^>]*class=["'][^"']*\bic-afis\b[^"']*["'][^>]*>/i);
+  var poster = (posterTag ? attr(posterTag, 'src') : null) || ld.image || metaContent(html, 'og:image');
 
-  var description = stripTags(ld.description) ||
-    stripTags(metaContent(html, 'og:description')) || '';
+  var description = stripTags(grab(html, /<div[^>]*class=["'][^"']*\bozet-ic\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)) ||
+    stripTags(ld.description) || '';
 
-  var year = toInt(grab(html, /yil\/([0-9]{4})/i)) ||
-    toInt(stripTags(grab(html, /<span[^>]*class=["'][^"']*\byear\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || '')) ||
-    toInt(grab(html, /\b((?:19|20)[0-9]{2}) Filmleri izle/)) || null;
+  var year = toInt(String(ld.dateCreated || '').substring(0, 4)) ||
+    toInt(String(ld.datePublished || webPageDate(html) || '').substring(0, 4));
 
-  var imdbId = grab(html, /imdb\.com\/title\/(tt\d+)/i) || grab(html, /\b(tt\d{7,8})\b/);
+  var imdbId = grab(html, /imdb\.com\/title\/(tt\d+)/i);
 
   return {
     url: url,
-    slug: (String(url).replace(/\/+$/, '').match(/\/([^\/?#]+)$/) || [])[1] || null,
+    slug: (String(url).match(/\/film\/([^\/?#]+)/) || [])[1] || null,
     title: title,
     originalTitle: (altTitle && altTitle !== title) ? altTitle : null,
     description: description,
@@ -662,39 +693,47 @@ function webPageDate(html) {
   return '';
 }
 
-/** GET /arama/?s=<metin> sonuc sayfasindaki move_k film kartlarini cozer. */
+/** /arama/<metin> yedek arama sayfasindaki film kartlarini cozer. */
 function parseFilmList(html) {
   var films = [];
-  var seen = {};
-  var re = /<a[^>]*class=["'][^"']*\bimage\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>/gi;
-  var m;
-  while ((m = re.exec(html)) !== null) {
-    var href = decodeEntities(m[1] || '');
-    if (!/^https?:\/\//i.test(href)) continue;
-    if (!/-izle(\/|$)/i.test(href)) continue;
-    var slug = href.replace(/^https?:\/\/[^\/]+\//, '').replace(/\/+$/, '');
-    if (!slug || seen[slug]) continue;
-    var end = html.indexOf('</a>', m.index);
-    if (end < 0) continue;
-    var chunk = html.substring(m.index, end + 4);
-    var title = decodeEntities(stripTags(grab(chunk, /<h2[^>]*>([\s\S]*?)<\/h2>/i) || ''));
-    if (!title) {
-      var at = attr(m[0], 'title') || '';
-      title = decodeEntities(String(at).replace(/\s*izle\s*$/i, ''));
+  var items = allMatches(html, /<li[^>]*class=["'][^"']*\bfilm\b[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi);
+  for (var i = 0; i < items.length; i++) {
+    var li = items[i][1];
+    var a = /<a[^>]*class=["'][^"']*\btt\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(li);
+    if (!a) continue;
+    var href = decodeEntities(a[1]);
+    var slug = (href.match(/\/film\/([^\/?#]+)/) || [])[1] || null;
+    var title = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-title\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)) ||
+      stripTags(a[2]);
+    var kt = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bkt\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || '');
+    var year = toInt(stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-yil\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || ''));
+    var posterTag = grab(li, /<img[^>]*class=["'][^"']*\bafis\b[^"']*["'][^>]*>/i);
+    var poster = null;
+    if (posterTag) {
+      poster = attr(posterTag, 'data-src') || null;
+      if (!poster) {
+        var ss = attr(posterTag, 'data-srcset');
+        if (ss) poster = ss.split(',')[0].trim().split(new RegExp('[' + WS + ']+'))[0];
+      }
+      if (!poster) {
+        var src = attr(posterTag, 'src');
+        if (src && /^data:/i.test(src) === false) poster = src;
+      }
     }
-    var orig = decodeEntities(stripTags(grab(chunk, /<span[^>]*class=["'][^"']*\borj\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || ''));
-    var year = toInt(stripTags(grab(chunk, /<span[^>]*class=["'][^"']*\byear\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || ''));
-    var slugHit = (slug.match(/^(.*?)-izle$/) || [])[1];
-    seen[slug] = 1;
-    films.push({
-      title: title,
-      originalTitle: (orig && orig !== title) ? orig : null,
-      slug: slug,
-      url: href,
-      year: year || null,
-      poster: null,
-      kind: slugHit || slug,
-    });
+    if (!poster) {
+      var srcSet = grab(li, /<source[^>]+srcset=["']([^"']+)["']/i);
+      if (srcSet) poster = srcSet.split(',')[0].trim().split(new RegExp('[' + WS + ']+'))[0];
+    }
+    if (slug && title) {
+      films.push({
+        title: title,
+        originalTitle: kt || null,
+        slug: slug,
+        url: /^https?:/i.test(href) ? href : BASE_URL + '/film/' + slug + '/',
+        year: year || null,
+        poster: poster || null,
+      });
+    }
   }
   return films;
 }
@@ -769,48 +808,41 @@ function getPage(url, options) {
 // 6) ARAMA (JSONP autocomplete + /arama yedegi)
 // ==========================================================================================
 
-function parseSearchSuggest(html) {
-  // POST /arama/ (ajax_search) cevabi: <li><a title=".." href=".../<slug>">
-  var out = [];
-  var seen = {};
-  var re = /<li>\s*<a[^>]*title=["']([^"']*)["'][^>]*href=["']([^"']+)["'][^>]*>/gi;
-  var m;
-  while ((m = re.exec(html)) !== null) {
-    var title = decodeEntities((m[1] || '').trim());
-    var href = decodeEntities((m[2] || '').trim());
-    if (!/^https?:\/\//i.test(href)) continue;
-    if (!/-izle(\/|$)/i.test(href)) continue; // yalnizca film sayfalari
-    var slug = href.replace(/^https?:\/\/[^\/]+\//, '').replace(/\/+$/, '');
-    if (!slug || seen[slug]) continue;
-    seen[slug] = 1;
-    out.push({ title: title, originalTitle: null, slug: slug, url: href, year: null, poster: null, kind: null });
-  }
-  return out;
-}
-
-/** Canli arama: POST /arama/ action=ajax_search (siteJS arama_suggest_ayd ile ayni). */
 function searchSite(query) {
-  var q = String(query || '').trim();
-  if (!q) return Promise.resolve([]);
-  return siteGet(BASE_URL + '/arama/', {
-    method: 'POST',
-    body: 'action=ajax_search&arama_kelime=' + encodeURIComponent(q),
-    accept: '*/*',
-    extraHeaders: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    referer: BASE_URL + '/',
-  }).then(function (r) {
+  var q = encodeURIComponent(String(query || '').trim());
+  var url = BASE_URL + '/autocomplete/q.php?q=' + q + '&callback=x';
+  return siteGet(url, { accept: '*/*' }).then(function (r) {
     var out = [];
-    if (r.status === 200) out = parseSearchSuggest(String(r.body || ''));
-    if (out.length) return out;
-    // Yedek: GET /arama/?s=<metin> (sunucu tarafindan listelenen move_k kartlari)
-    return siteGet(BASE_URL + '/arama/?s=' + encodeURIComponent(q), {})
-      .then(function (r2) {
-        if (r2.status !== 200) return [];
-        return parseFilmList(r2.body);
-      }).catch(function () { return []; });
+    if (r.status === 200) {
+      var text = String(r.body || '').trim();
+      var m = /x\(([\s\S]*)\)\s*;?\s*$/.exec(text);
+      if (m) {
+        try {
+          var arr = JSON.parse(m[1]);
+          for (var i = 0; i < arr.length; i++) {
+            var it = arr[i];
+            if (!it || !it.dizilink) continue;
+            out.push({
+              title: it.baslik || '',
+              originalTitle: it.altbaslik || null,
+              slug: it.dizilink,
+              url: BASE_URL + '/' + (it.prefix || 'film') + '/' + it.dizilink + '/',
+              year: toInt(it.yil),
+              poster: it.vidresim || null,
+              kind: it.tarz || null,
+            });
+          }
+        } catch (e) { /* JSONP bozuk; yedege dusulur */ }
+      }
+    }
+    if (!out.length) {
+      return siteGet(BASE_URL + '/arama/' + encodeURIComponent(String(query || '').replace(new RegExp('[' + WS + ']+', 'g'), '+')))
+        .then(function (r2) {
+          if (r2.status !== 200) return [];
+          return parseFilmList(r2.body);
+        }).catch(function () { return []; });
+    }
+    return out;
   }).catch(function () { return []; });
 }
 
@@ -939,35 +971,59 @@ function resolveMeta(id, mediaType) {
 // 8) OYNATICI COZUMLEME (RapidVid + genel embedler)
 // ==========================================================================================
 
-/** Yeni oynatici yapisindaki partlari cikarir:
- *  pdata['prt_<grup><no>'] = '<base64 iframe kodu>' (rvali 'PGlmcmFtZSB' oneki). */
+/** Sayfadaki gomulu kaynaklari (embed) cikarir: scx + ajax-data bloklari. */
 function parseEmbeddedSources(html) {
   var sources = [];
-  var seen = {};
-  var re = /pdata\[['"]prt_([A-Za-z0-9_-]+)['"]\]\s*=\s*['"]([A-Za-z0-9+\/=]+)['"]/g;
-  var m;
-  while ((m = re.exec(html)) !== null) {
-    var key = m[1];
-    var b64 = m[2];
-    // rvali('BSZtFmcmlGP') = 'PGlmcmFtZSB' (<iframe ) — onek eksikse eklenir
-    if (b64.substring(0, 11) !== 'PGlmcmFtZSB') b64 = 'PGlmcmFtZSB' + b64;
-    var dec = '';
-    try { dec = b64DecodeText(b64); } catch (e) { dec = ''; }
-    var srcM = /src\s*=\s*["']([^"']+)["']/i.exec(dec);
-    if (!srcM) continue;
-    var url = decodeEntities(srcM[1]).trim();
-    if (!/^https?:\/\//i.test(url) || seen[url]) continue;
-    if (/youtube\.com|youtu\.be/i.test(url)) continue; // fragman: Nuvio akisi degil
-    seen[url] = 1;
-    var group = key.replace(/[0-9]+$/, '') || 'part';
-    var provider = 'Embed';
-    if (/boosterx/i.test(url)) provider = 'BoosterX';
-    else if (/pxplayer/i.test(url)) provider = 'PXPlayer';
-    else if (/fxplayer/i.test(url)) provider = 'FXPlayer';
-    sources.push({
-      provider: provider, providerId: group, kind: 'tek', part: 1,
-      embed: url, resolved: false, stream: null, subtitles: [], errors: [],
-    });
+  var decoded = decodeScx(parseScxRaw(html));
+  for (var i = 0; i < decoded.length; i++) {
+    var s = decoded[i];
+    for (var p = 0; p < s.parts.length; p++) {
+      sources.push({
+        provider: s.name, providerId: s.id, kind: s.parts[p].kind, part: s.parts[p].index,
+        embed: s.parts[p].url, resolved: false, stream: null, subtitles: [], errors: [],
+      });
+    }
+  }
+  // .ajax-data[data-id] bloklari: sifreli oynatici HTML'i (bazen scx yerine kullanilir)
+  var blocks = allMatches(html, /<[^>]*class=["'][^"']*ajax-data[^"']*["'][^>]*>/gi);
+  for (var x = 0; x < blocks.length; x++) {
+    var blockTag = blocks[x][0];
+    var bId = attr(blockTag, 'data-id');
+    var bNo = attr(blockTag, 'data-no');
+    if (!bId || !bNo) continue;
+    var inner = decodeAjaxData(bId, bNo);
+    if (!inner) continue;
+    // Cozulen HTML'deki iframe embedleri (YouTube fragmanlari atlanir)
+    var ifr = allMatches(inner, /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi);
+    for (var y = 0; y < ifr.length; y++) {
+      var iframeSrc = decodeEntities(ifr[y][1]);
+      if (!iframeSrc || /youtube\.com|youtu\.be/i.test(iframeSrc)) continue;
+      var dup1 = false;
+      for (var d1 = 0; d1 < sources.length; d1++) {
+        if (sources[d1].embed === iframeSrc) { dup1 = true; break; }
+      }
+      if (!dup1) {
+        sources.push({
+          provider: 'Ajax', providerId: 'ajax', kind: 'tek', part: 1,
+          embed: iframeSrc, resolved: false, stream: null, subtitles: [], errors: [],
+        });
+      }
+    }
+    // Cozulen HTML'de dogrudan medya adresleri (m3u8/mpd/mp4)
+    var med = allMatches(inner, /["'](https?:[^"'\s]+\.(?:m3u8|mpd|mp4)[^"'\s]*)["']/gi);
+    for (var z = 0; z < med.length; z++) {
+      var mediaUrl = med[z][1].replace(/\\\//g, '/');
+      var dup2 = false;
+      for (var d2 = 0; d2 < sources.length; d2++) {
+        if (sources[d2].embed === mediaUrl) { dup2 = true; break; }
+      }
+      if (!dup2) {
+        sources.push({
+          provider: 'Ajax', providerId: 'ajax', kind: 'tek', part: 1,
+          embed: mediaUrl, resolved: false, stream: null, subtitles: [], errors: [],
+        });
+      }
+    }
   }
   return sources;
 }
@@ -1324,109 +1380,6 @@ function resolveRapidVid(embedUrl, cfg, referer) {
   });
 }
 
-/** Player HTML'inden m3u8 cikarir; ic ice iframe'leri de tarar (3 seviye). */
-function resolvePlayerHtml(page, embedUrl, referer, out) {
-  var ex = extractStreamFromPlayer(page);
-  if (ex.stream) {
-    out.stream = ex.stream;
-    out.subtitles = ex.subtitles;
-    return Promise.resolve(out);
-  }
-  var inners = [];
-  var im;
-  var innerRe = /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi;
-  while ((im = innerRe.exec(page)) !== null) {
-    if (/^https?:\/\//i.test(im[1]) && !/youtube\.com|youtu\.be/i.test(im[1])) inners.push(im[1]);
-    if (inners.length >= 4) break;
-  }
-  var i = 0;
-  function next() {
-    if (i >= inners.length) {
-      out.errors.push('player HTML icinde m3u8 bulunamadi');
-      return Promise.resolve(out);
-    }
-    var inner = inners[i++];
-    return siteGet(inner, { referer: embedUrl, accept: '*/*' }).then(function (ir) {
-      if (ir.status !== 200) return next();
-      var ex2 = extractStreamFromPlayer(String(ir.body || ''));
-      if (ex2.stream) {
-        out.stream = ex2.stream;
-        out.subtitles = ex2.subtitles;
-        out.innerPlayer = inner;
-        return out;
-      }
-      return next();
-    }).catch(function () { return next(); });
-  }
-  return next();
-}
-
-/** BoosterX: embed sayfasi parklogic router tasiyabilir.
- *  1) embed sayfasi -> payload (eyJwYXJhbWV0ZXJzIj... b64 JSON) + router URL cikar
- *  2) tarayici parametreleri eklenip router'a POST edilir
- *  3) donen HTML -> player -> m3u8 ; donen URL -> trafik filtresi (basarisiz) */
-function resolveBoosterx(embedUrl, referer) {
-  var out = { provider: 'BoosterX', embed: embedUrl, stream: null, subtitles: [], errors: [], blocked: false };
-  return siteGet(embedUrl, { referer: referer || BASE_URL + '/', accept: '*/*' }).then(function (r) {
-    var page = String(r.body || '');
-    if (r.status !== 200) {
-      out.errors.push('embed ' + r.status + ': ' + embedUrl);
-      return out;
-    }
-    if (/Just a moment|cf_chl|challenge-platform/i.test(page.substring(0, 800))) {
-      out.blocked = true;
-      out.errors.push('CF engeli (embed)');
-      return out;
-    }
-    var payload = /["'](eyJwYXJhbWV0ZXJzIj[A-Za-z0-9+\/=]+)["']/.exec(page);
-    var routerUrl = /["'](https?:\/\/[^"']*router\.[^"']+)["']/.exec(page);
-    if (!payload || !routerUrl) {
-      // Router yoksa sayfa dogrudan player olabilir
-      return resolvePlayerHtml(page, embedUrl, referer, out);
-    }
-    var params = null;
-    try { params = JSON.parse(b64DecodeText(payload[1])); } catch (e) { params = null; }
-    if (!params || !params.parameters) {
-      out.errors.push('router payload cozulemedi');
-      return out;
-    }
-    var p = params.parameters;
-    p.adBlockingDetected = false;
-    p.isIframe = true;
-    p.refererBrowser = referer || BASE_URL + '/';
-    p.timezoneBrowser = 'Europe/Istanbul';
-    p.timezoneOffset = -180;
-    p.webdriver = false;
-    p.gpu = null;
-    return siteGet(routerUrl[1], {
-      method: 'POST',
-      body: JSON.stringify(params),
-      accept: '*/*',
-      extraHeaders: {
-        'Content-Type': 'text/plain;charset=UTF-8',
-        'Origin': 'https://boosterx.stream',
-      },
-      referer: embedUrl,
-    }).then(function (rr) {
-      var body = String(rr.body || '').trim();
-      if (/^https?:\/\//i.test(body)) {
-        // Router bu IP/oturumu reklam yonlendirmesine gonderdi; player HTML degil
-        out.blocked = true;
-        out.errors.push('router trafik filtresi (URL dondu; TR IP gerekiyor)');
-        return out;
-      }
-      if (rr.status !== 200 || !body) {
-        out.errors.push('router ' + rr.status);
-        return out;
-      }
-      return resolvePlayerHtml(body, embedUrl, referer, out);
-    });
-  }).catch(function (e) {
-    out.errors.push('okunamadi: ' + (e && e.message ? e.message : e));
-    return out;
-  });
-}
-
 function resolveGeneric(embedUrl, referer) {
   var out = { provider: 'Generic', embed: embedUrl, stream: null, subtitles: [], errors: [] };
   return siteGet(embedUrl, { referer: referer || BASE_URL + '/' }).then(function (r) {
@@ -1547,9 +1500,7 @@ function tryCandidates(candidates, meta, logPrefix) {
         if (d.originalTitle) bestScore = Math.max(bestScore, diceSimilarity(d.originalTitle, meta.names[n]));
       }
       var yearOk = !meta.year || !d.year || Math.abs(d.year - meta.year) <= 1;
-      var imdbOk = !!(meta.imdbId && d.imdbId &&
-        d.imdbId.toLowerCase() === String(meta.imdbId).toLowerCase());
-      if (imdbOk || (bestScore >= 75 && yearOk)) {
+      if (bestScore >= 75 && yearOk) {
         console.log(logPrefix + ' eslesme { slug: ' + c.slug + ', baslik: ' + d.title + ', yil: ' + d.year + ', benzerlik: ' + bestScore + ' }');
         return { html: html, detail: d, url: c.url };
       }
@@ -1566,7 +1517,7 @@ function tryCandidates(candidates, meta, logPrefix) {
 /** Ad'den slug tahmin edip /film/<slug>/ sayfasini dogrudan dener (son sans). */
 function slugAttempt(meta, logPrefix) {
   var slug = slugifyName(meta.names[0]);
-  var url = BASE_URL + '/' + slug + '-izle/';
+  var url = BASE_URL + '/film/' + slug + '/';
   return getPage(url, {}).then(function (html) {
     var d = parseDetail(html, url);
     var ok = diceSimilarity(d.title, meta.names[0]) >= 70 ||
@@ -1582,7 +1533,6 @@ function slugAttempt(meta, logPrefix) {
 /** TMDB/IMDB kimligini site film sayfasina cevirir. */
 function findFilmPage(id, mediaType, logPrefix) {
   return resolveMeta(id, mediaType).then(function (meta) {
-    if (String(id || '').indexOf('tt') === 0) meta.imdbId = String(id);
     var nameIdx = 0;
     function nextName() {
       if (nameIdx >= meta.names.length) {
@@ -1632,8 +1582,7 @@ function makeStream(nameSuffix, url, quality, referer, subtitles, title) {
 function resolveOne(src, cfg, pageUrl, mediaTitle, logPrefix) {
   var referer = pageUrl;
   var task;
-  if (/boosterx/i.test(src.embed)) task = resolveBoosterx(src.embed, referer);
-  else if (/rapidvid/i.test(src.embed)) task = resolveRapidVid(src.embed, cfg, referer);
+  if (/rapidvid/i.test(src.embed)) task = resolveRapidVid(src.embed, cfg, referer);
   else if (/\.(m3u8|mpd|mp4)(\?|$)/i.test(src.embed)) {
     src.resolved = true;
     src.stream = src.embed;
