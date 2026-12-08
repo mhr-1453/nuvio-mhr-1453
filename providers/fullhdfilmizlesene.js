@@ -602,7 +602,7 @@ function metaContent(html, prop) {
 
 /** Sayfadaki <script data-q> oynatici config'ini cozer. */
 function parsePlayerConfig(html) {
-  var m = /<script[^>]*\bdata-q\s*=\s*["']([^"']+["'][^>]*>/i.exec(html);
+  var m = /<script[^>]*\bdata-q\s*=\s*["']([^"']+)["'][^>]*>/i.exec(html);
   if (!m) return null;
   var raw = decodeDataQ(m[1], SITE_HOST);
   if (!raw) return null;
@@ -666,7 +666,7 @@ function webPageDate(html) {
 function parseFilmList(html) {
   var films = [];
   var seen = {};
-  var re = /<a[^>]*class=["'][^"']*\bimage\b[^"']*["'][^>]*href=["']([^"']+["'][^>]*>/gi;
+  var re = /<a[^>]*class=["'][^"']*\bimage\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>/gi;
   var m;
   while ((m = re.exec(html)) !== null) {
     var href = decodeEntities(m[1] || '');
@@ -773,7 +773,7 @@ function parseSearchSuggest(html) {
   // POST /arama/ (ajax_search) cevabi: <li><a title=".." href=".../<slug>">
   var out = [];
   var seen = {};
-  var re = /<li>\s*<a[^>]*title=["']([^"']*["'][^>]*href=["']([^"']+["'][^>]*>/gi;
+  var re = /<li>\s*<a[^>]*title=["']([^"']*)["'][^>]*href=["']([^"']+)["'][^>]*>/gi;
   var m;
   while ((m = re.exec(html)) !== null) {
     var title = decodeEntities((m[1] || '').trim());
@@ -953,7 +953,7 @@ function parseEmbeddedSources(html) {
     if (b64.substring(0, 11) !== 'PGlmcmFtZSB') b64 = 'PGlmcmFtZSB' + b64;
     var dec = '';
     try { dec = b64DecodeText(b64); } catch (e) { dec = ''; }
-    var srcM = /src\s*=\s*["']([^"']+["']/i.exec(dec);
+    var srcM = /src\s*=\s*["']([^"']+)["']/i.exec(dec);
     if (!srcM) continue;
     var url = decodeEntities(srcM[1]).trim();
     if (!/^https?:\/\//i.test(url) || seen[url]) continue;
@@ -1081,7 +1081,7 @@ function parseJwSetup(page) {
 function resolveStreamValue(value, page) {
   var raw = String(value == null ? '' : value).trim();
   if (!raw) return null;
-  var avCall = /^\s*av\s*\(\s*['"]([^'"]+['"]\s*\)\s*;?\s*$/.exec(raw);
+  var avCall = /^\s*av\s*\(\s*['"]([^'"]+)['"]\s*\)\s*;?\s*$/.exec(raw);
   if (avCall) raw = avCall[1];
   if (/^\s*(?:eval\s*\(\s*)?function\s*\(/i.test(raw)) {
     var un = unpackPacked(raw);
@@ -1243,7 +1243,7 @@ function resolveRapidVid(embedUrl, cfg, referer) {
       // Ic ice oynatici: sayfadaki iframe adresleri de denenir
       var inners = [];
       var im;
-      var innerRe = /<iframe[^>]*src=["']([^"']+["'][^>]*>/gi;
+      var innerRe = /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi;
       while ((im = innerRe.exec(page)) !== null) {
         if (/^https?:\/\//i.test(im[1])) inners.push(im[1]);
         if (inners.length >= 4) break;
@@ -1334,7 +1334,7 @@ function resolvePlayerHtml(page, embedUrl, referer, out) {
   }
   var inners = [];
   var im;
-  var innerRe = /<iframe[^>]*src=["']([^"']+["'][^>]*>/gi;
+  var innerRe = /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi;
   while ((im = innerRe.exec(page)) !== null) {
     if (/^https?:\/\//i.test(im[1]) && !/youtube\.com|youtu\.be/i.test(im[1])) inners.push(im[1]);
     if (inners.length >= 4) break;
@@ -1379,7 +1379,7 @@ function resolveBoosterx(embedUrl, referer) {
       return out;
     }
     var payload = /["'](eyJwYXJhbWV0ZXJzIj[A-Za-z0-9+\/=]+)["']/.exec(page);
-    var routerUrl = /["'](https?:\/\/[^"']*router\.[^"']+["']/.exec(page);
+    var routerUrl = /["'](https?:\/\/[^"']*router\.[^"']+)["']/.exec(page);
     if (!payload || !routerUrl) {
       // Router yoksa sayfa dogrudan player olabilir
       return resolvePlayerHtml(page, embedUrl, referer, out);
