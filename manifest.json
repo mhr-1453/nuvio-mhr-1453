@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.27.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life) ve FullHDFilmizlesene (fullhdfilmizlesene.now) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.28.0",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve DiziWatch (diziwatch.app) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -292,6 +292,30 @@
       "logo": "",
       "contentLanguage": [
         "tr"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "diziwatch",
+      "name": "DiziWatch",
+      "description": "DiziWatch (diziwatch.app) uzerinden Turkce altyazili ve dublajli dizi ve anime bolum akislari (m3u8, altyazi).",
+      "version": "1.0.0",
+      "author": "DiziWatch Scraper",
+      "supportedTypes": [
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/diziwatch.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "tr",
+        "ja"
       ],
       "limited": false,
       "disabledPlatforms": [],
