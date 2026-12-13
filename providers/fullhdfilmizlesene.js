@@ -669,14 +669,14 @@ function parseScxRaw(html) {
 function parseDetail(html, url) {
   var ld = findJsonLd(html) || {};
   var h1 = grab(html, /<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']["\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
+  var h2 = grab(html, new RegExp('<div[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*izle-titles[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
   var title = stripTags(h1) || ld.name || metaContent(html, 'og:title') || '';
   var altTitle = stripTags(h2) || ld.alternateName || null;
 
-  var posterTag = grab(html, /<img[^>]*class=["'][^"']*\bic-afis\b[^"']["'][^>]*>/i);
+  var posterTag = grab(html, new RegExp('<img[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bic-afis\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>', 'i'));
   var poster = (posterTag ? attr(posterTag, 'src') : null) || ld.image || metaContent(html, 'og:image');
 
-  var description = stripTags(grab(html, /<div[^>]*class=["'][^"']*\bozet-ic\b[^"']["'][^>]*>([\s\S]*?)<\/div>/i)) ||
+  var description = stripTags(grab(html, new RegExp('<div[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bozet-ic\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/div>', 'i'))) ||
     stripTags(ld.description) || '';
 
   var year = toInt(String(ld.dateCreated || '').substring(0, 4)) ||
@@ -686,7 +686,7 @@ function parseDetail(html, url) {
 
   return {
     url: url,
-    slug: (String(url).match(/\/film\/([^\/?#]+)/) || [])[1] || null,
+    slug: filmSlugFromUrl(url),
     title: title,
     originalTitle: (altTitle && altTitle !== title) ? altTitle : null,
     description: description,
@@ -707,21 +707,28 @@ function webPageDate(html) {
   return '';
 }
 
+/** /film/<slug>/ adresinden slug ayiklar (regex yerine split). */
+function filmSlugFromUrl(url) {
+  var parts = String(url || '').split('/film/');
+  if (parts.length < 2 || !parts[1]) return null;
+  return parts[1].split('/')[0] || null;
+}
+
 /** /arama/<metin> yedek arama sayfasindaki film kartlarini cozer. */
 function parseFilmList(html) {
   var films = [];
-  var items = allMatches(html, /<li[^>]*class=["'][^"']*\bfilm\b[^"']["'][^>]*>([\s\S]*?)<\/li>/gi);
+  var items = allMatches(html, new RegExp('<li[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bfilm\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/li>', 'gi'));
   for (var i = 0; i < items.length; i++) {
     var li = items[i][1];
-    var a = /<a[^>]*class=["'][^"']*\btt\b[^"']["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(li);
+    var a = new RegExp('<a[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\btt\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*href=[' + DQ + APOS + ']([^' + DQ + APOS + ']+)[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/a>', 'i').exec(li);
     if (!a) continue;
     var href = decodeEntities(a[1]);
-    var slug = (href.match(/\/film\/([^\/?#]+)/) || [])[1] || null;
-    var title = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-title\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i)) ||
+    var slug = filmSlugFromUrl(href);
+    var title = stripTags(grab(li, new RegExp('<span[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bfilm-title\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/span>', 'i'))) ||
       stripTags(a[2]);
-    var kt = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bkt\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i) || '');
-    var year = toInt(stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-yil\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i) || ''));
-    var posterTag = grab(li, /<img[^>]*class=["'][^"']*\bafis\b[^"']["'][^>]*>/i);
+    var kt = stripTags(grab(li, new RegExp('<span[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bkt\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/span>', 'i')) || '');
+    var year = toInt(stripTags(grab(li, new RegExp('<span[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bfilm-yil\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>([\\s\\S]*?)<\\/span>', 'i')) || ''));
+    var posterTag = grab(li, new RegExp('<img[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*\\bafis\\b[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>', 'i'));
     var poster = null;
     if (posterTag) {
       poster = attr(posterTag, 'data-src') || null;
@@ -781,9 +788,9 @@ function baseHeaders(referer, accept) {
 
 /** URL site ana makinesine mi ait? (translate proxy yalnizca site sayfalari icin) */
 function isSiteHostUrl(url) {
-  var m = /^https?:\/\/([^\/?#]+)/i.exec(String(url || ''));
+  var m = /^https?:\\/\\/([^\\/?#]+)/i.exec(String(url || ''));
   if (!m) return false;
-  var host = m[1].toLowerCase().replace(/^www\./, '');
+  var host = m[1].toLowerCase().replace(/^www\\./, '');
   var siteHost = String(SITE_HOST || '').toLowerCase();
   return host === siteHost || host.indexOf('.' + siteHost) !== -1;
 }
@@ -792,11 +799,11 @@ function isSiteHostUrl(url) {
  *  Site TR disi verimerkezi IP'lerine 404/403 dondururse sayfa translate.goog uzerinden cekilir. */
 function translateProxyUrl(url) {
   if (!isSiteHostUrl(url)) return null;
-  var m = /^(https?:\/\/)([^\/?#]+)(\/[^?#]*)?(\?[^#]*)?([#].*)?$/.exec(String(url || ''));
+  var m = /^(https?:\\/\\/)([^\\/?#]+)(\\/[^?#]*)?(\\?[^#]*)?([#].*)?$/.exec(String(url || ''));
   if (!m) return null;
-  var host = m[2].toLowerCase().replace(/^www\./, '');
+  var host = m[2].toLowerCase().replace(/^www\\./, '');
   var trParams = '_x_tr_sl=tr&_x_tr_tl=en&_x_tr_hl=en';
-  return 'https://' + host.replace(/\./g, '-') + '.translate.goog' + (m[3] || '/') +
+  return 'https://' + host.replace(/\\./g, '-') + '.translate.goog' + (m[3] || '/') +
     (m[4] ? m[4] + '&' : '?') + trParams;
 }
 
@@ -865,7 +872,7 @@ function searchSite(query) {
     var out = [];
     if (r.status === 200) {
       var text = String(r.body || '').trim();
-      var m = /x\(([\s\S]*)\)\s*;?\s*$/.exec(text);
+      var m = /x\\(([\\s\\S]*)\\)\\s*;?\\s*$/.exec(text);
       if (m) {
         try {
           var arr = JSON.parse(m[1]);
@@ -1035,7 +1042,7 @@ function parseEmbeddedSources(html) {
     }
   }
   // .ajax-data[data-id] bloklari: sifreli oynatici HTML'i (bazen scx yerine kullanilir)
-  var blocks = allMatches(html, /<[^>]*class=["'][^"']*ajax-data[^"']["'][^>]*>/gi);
+  var blocks = allMatches(html, new RegExp('<[^>]*class=[' + DQ + APOS + '][^' + DQ + APOS + ']*ajax-data[^' + DQ + APOS + ']*[' + DQ + APOS + '][^>]*>', 'gi'));
   for (var x = 0; x < blocks.length; x++) {
     var blockTag = blocks[x][0];
     var bId = attr(blockTag, 'data-id');
@@ -1047,7 +1054,7 @@ function parseEmbeddedSources(html) {
     var ifr = allMatches(inner, /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi);
     for (var y = 0; y < ifr.length; y++) {
       var iframeSrc = decodeEntities(ifr[y][1]);
-      if (!iframeSrc || /youtube\.com|youtu\.be/i.test(iframeSrc)) continue;
+      if (!iframeSrc || /youtube\\.com|youtu\\.be/i.test(iframeSrc)) continue;
       var dup1 = false;
       for (var d1 = 0; d1 < sources.length; d1++) {
         if (sources[d1].embed === iframeSrc) { dup1 = true; break; }
@@ -1060,9 +1067,9 @@ function parseEmbeddedSources(html) {
       }
     }
     // Cozulen HTML'de dogrudan medya adresleri (m3u8/mpd/mp4)
-    var med = allMatches(inner, /["'](https?:[^"'\s]+\.(?:m3u8|mpd|mp4)[^"'\s]*)["']/gi);
+    var med = allMatches(inner, /["'](https?:[^"'\\s]+\\.(?:m3u8|mpd|mp4)[^"'\\s]*)["']/gi);
     for (var z = 0; z < med.length; z++) {
-      var mediaUrl = med[z][1].replace(/\\\//g, '/');
+      var mediaUrl = med[z][1].replace(/\\\\\//g, '/');
       var dup2 = false;
       for (var d2 = 0; d2 < sources.length; d2++) {
         if (sources[d2].embed === mediaUrl) { dup2 = true; break; }
@@ -1079,8 +1086,8 @@ function parseEmbeddedSources(html) {
   var pageIfr = allMatches(html, /<iframe[^>]*(?:src|data-src)=["']([^"']+)["'][^>]*>/gi);
   for (var w = 0; w < pageIfr.length; w++) {
     var pvSrc = decodeEntities(pageIfr[w][1]).trim();
-    if (!pvSrc || !/^https?:\/\//i.test(pvSrc)) continue;
-    if (/youtube\.com|youtu\.be/i.test(pvSrc)) continue;
+    if (!pvSrc || !/^https?:\\/\\//i.test(pvSrc)) continue;
+    if (/youtube\\.com|youtu\\.be/i.test(pvSrc)) continue;
     var dup3 = false;
     for (var d3 = 0; d3 < sources.length; d3++) {
       if (sources[d3].embed === pvSrc) { dup3 = true; break; }
@@ -1098,7 +1105,7 @@ function parseEmbeddedSources(html) {
 /** "turbo" kaynaklarinin adresi turbo.imgz.me/play/<id> bicimine cevrilir (site JS mantigi). */
 function normalizeTurboEmbed(sourceName, url) {
   if (!/turbo/i.test(String(sourceName || ''))) return url;
-  var m = /(?:movie|watch)\/([^\/?#]+)/i.exec(String(url || ''));
+  var m = /(?:movie|watch)\\/([^\\/?#]+)/i.exec(String(url || ''));
   var id = m ? m[1] : null;
   return id ? 'https://turbo.imgz.me/play/' + id : url;
 }
@@ -1134,7 +1141,7 @@ function b64ToBin(s) {
  */
 function decodeAvBlob(blob, key) {
   var raw = String(blob || '').trim();
-  raw = raw.replace(/^['"/, '').replace(/['"/]$/, '');
+  raw = raw.replace(new RegExp('^[' + DQ + APOS + ']'), '').replace(new RegExp('[' + DQ + APOS + ']$'), '');
   if (!raw || raw.length < 8) return null;
   var variants = [raw.split('').reverse().join(''), raw];
   var found = null;
@@ -1146,8 +1153,8 @@ function decodeAvBlob(blob, key) {
       var shifted = shiftChars(bin, key, signs[si]);
       var dec = b64ToBin(shifted);
       // v1.2.0: dogrudan URL'nin yaninda JSON payload (window._p8) da kabul edilir
-      if (dec && (/^https?:\/\//i.test(dec) || /^[\{\[]/.test(dec))) { found = dec; break; }
-      if (/^https?:\/\//i.test(shifted) || /^[\{\[]/.test(shifted)) { found = shifted; break; }
+      if (dec && (/^https?:\\/\\//i.test(dec) || /^[\\{\\[]/.test(dec))) { found = dec; break; }
+      if (/^https?:\\/\\//i.test(shifted) || /^[\\{\\[]/.test(shifted)) { found = shifted; break; }
     }
   }
   return found;
@@ -1155,13 +1162,13 @@ function decodeAvBlob(blob, key) {
 
 /** Altyazi dosyasi adresi mi? (vtt/srt/ttml/ass/ssa/sub) - stream sanilmamali. */
 function isSubtitleUrl(url) {
-  return /\.(vtt|srt|ttml|ass|ssa|sub)(?:$|[?#])/i.test(String(url || ''));
+  return /\\.(vtt|srt|ttml|ass|ssa|sub)(?:$|[?#])/i.test(String(url || ''));
 }
 
 /** "ad = { ... }" kalibindan JSON nesnesi cikarir (string literal duyarli). */
 function extractJsonAfter(src, key) {
   var text = String(src || '');
-  var re = new RegExp('(?:^|[^\\w$.])' + key + '\\s*=\\s*\\{', 'i');
+  var re = new RegExp('(?:^|[^\\\\w$.])' + key + '\\s*=\\s*\\{', 'i');
   var m = re.exec(text);
   if (!m) return null;
   var braceStart = text.indexOf('{', m.index);
@@ -1213,20 +1220,20 @@ function parseJwSetup(page) {
 function resolveStreamValue(value, page) {
   var raw = String(value == null ? '' : value).trim();
   if (!raw) return null;
-  var avCall = /^\s*av\s*\(\s*['"([^'"]+)['"]\s*\)\s*;?\s*$/.exec(raw);
+  var avCall = new RegExp('^\\s*av\\s*\\(\\s*[' + DQ + APOS + ']([^' + DQ + APOS + ']+)[' + DQ + APOS + ']\\s*\\)\\s*;?\\s*$').exec(raw);
   if (avCall) raw = avCall[1];
-  if (/^\s*(?:eval\s*\(\s*)?function\s*\(/i.test(raw)) {
+  if (/^\\s*(?:eval\\s*\\(\\s*)?function\\s*\\(/i.test(raw)) {
     var un = unpackPacked(raw);
     if (un) raw = un;
   }
   var cands = [raw, decodeHexish(raw)];
   for (var i = 0; i < cands.length; i++) {
-    var s = String(cands[i] || '').replace(/\\\//g, '/').replace(/\\+$/, '').replace(/^\\+/, '');
-    if (/^https?:\/\//i.test(s)) return s;
+    var s = String(cands[i] || '').replace(/\\\\\//g, '/').replace(/\\\\+$/, '').replace(/^\\\\+/, '');
+    if (/^https?:\\/\\//i.test(s)) return s;
   }
   var blob = decodeAvBlob(raw);
   // JSON payload (window._p8) stream olarak donmemeli; yalnizca URL kabul edilir
-  if (blob && /^https?:\/\//i.test(blob)) return blob;
+  if (blob && /^https?:\\/\\//i.test(blob)) return blob;
   return null;
 }
 
@@ -1238,7 +1245,7 @@ function extractStreamFromPlayer(page) {
   var scan = function (text) {
     if (!text) return;
     var m;
-    var fileRe = /\\?"file\\?"\s*:\s*\\?"((?:[^"\\]|\\.)*?)\\?"/g;
+    var fileRe = /\\\\?"file\\\\?"\\s*:\s*\\\\?"((?:[^"\\\\]|\\\\.)*?)\\\\?"/g;
     while ((m = fileRe.exec(text)) !== null) {
       var decoded = resolveStreamValue(m[1], page);
       if (!result.stream && decoded && !isSubtitleUrl(decoded)) {
@@ -1246,27 +1253,27 @@ function extractStreamFromPlayer(page) {
         result.raw = m[1];
       }
     }
-    var capRe = /captions"\s*,\s*"file"\s*:\s*"([^"]+)"\s*,\s*"label"\s*:\s*"([^"]+)"/g;
+    var capRe = /captions"\\s*,\\s*"file"\\s*:\\s*"([^"]+)"\\s*,\\s*"label"\\s*:\s*"([^"]+)"/g;
     while ((m = capRe.exec(text)) !== null) {
-      result.subtitles.push({ url: m[1].replace(/\\\//g, '/'), label: m[2] });
+      result.subtitles.push({ url: m[1].replace(/\\\\\//g, '/'), label: m[2] });
     }
-    var altRe = /"label"\s*:\s*"([^"]*)"\s*,\s*"file"\s*:\s*"([^"]+)"/g;
+    var altRe = /"label"\\s*:\\s*"([^"]*)"\\s*,\\s*"file"\\s*:\\s*"([^"]+)"/g;
     while ((m = altRe.exec(text)) !== null) {
       var exists = result.subtitles.some(function (s) { return s.url === m[2]; });
-      if (!exists) result.subtitles.push({ url: m[2].replace(/\\\//g, '/'), label: m[1] });
+      if (!exists) result.subtitles.push({ url: m[2].replace(/\\\\\//g, '/'), label: m[1] });
     }
     if (!result.stream) {
-      var direct = /"(https?:\\?\/\\?\/[^"'\s]+\.m3u8[^"'\s]*)"/i.exec(text);
-      if (direct) result.stream = direct[1].replace(/\\\//g, '/').replace(/\\+$/, '');
+      var direct = /"(https?:\\\\?\\/\\\\?\\/[^"'\\s]+\\.m3u8[^"'\\s]*)"/i.exec(text);
+      if (direct) result.stream = direct[1].replace(/\\\\\//g, '/').replace(/\\\\+$/, '');
     }
   };
   scan(page);
   // RapidVid yeni bicimi: window._p8 = '<av-token>' -> URL ya da JSON payload (cm/tm/m/i + ct) (v1.2.0)
   if (!result.stream) {
-    var p8m = /window\._p8\s*=\s*['"([^'"]+)['"]/.exec(page);
+    var p8m = new RegExp('window\\\\._p8\\\\s*=\\\\s*[' + DQ + APOS + ']([^' + DQ + APOS + ']+)[' + DQ + APOS + ']').exec(page);
     if (p8m) {
       var p8json = decodeAvBlob(p8m[1], 'K9L');
-      if (p8json && /^https?:\/\//i.test(p8json)) {
+      if (p8json && /^https?:\\/\\//i.test(p8json)) {
         // token dogrudan m3u8 adresi
         result.stream = p8json;
         result.raw = 'window._p8';
@@ -1298,7 +1305,7 @@ function extractStreamFromPlayer(page) {
   }
   // av('...') cagrilari (yerel cozucu ile)
   var m2;
-  var avRe = /\bav\s*\(\s*['"([A-Za-z0-9+/=_\-]{8,})['"]\s*\)/g;
+  var avRe = new RegExp('\\\\bav\\\\s*\\\\(\\\\s*[' + DQ + APOS + ']([A-Za-z0-9+/=_\\\\-]{8,})[' + DQ + APOS + ']\\\\s*\\\\)', 'g');
   while (!result.stream && (m2 = avRe.exec(page)) !== null) {
     var avUrl = resolveStreamValue(m2[1], page);
     if (avUrl) {
@@ -1323,8 +1330,8 @@ function extractStreamFromPlayer(page) {
     if (!tExists) result.subtitles.push({ url: tu, label: js.tracks[ji].label || js.tracks[ji].lang || 'sub' });
   }
   if (!result.stream) {
-    var direct2 = /"(https?:\\?\/\\?\/?[^"'\s]+\.m3u8[^"'\s]*)"/i.exec(page);
-    if (direct2) result.stream = direct2[1].replace(/\\\//g, '/').replace(/\\+$/, '');
+    var direct2 = /"(https?:\\\\?\\/\\\\?\\/?[^"'\\s]+\\.m3u8[^"'\\s]*)"/i.exec(page);
+    if (direct2) result.stream = direct2[1].replace(/\\\\\//g, '/').replace(/\\\\+$/, '');
   }
   return result;
 }
@@ -1347,7 +1354,7 @@ function parseRapidVidPayload(jsonText) {
   var keys = ['cm', 'tm', 'm', 'i'];
   for (var i = 0; i < keys.length; i++) {
     var u = j[keys[i]];
-    if (typeof u === 'string' && /^https?:\/\//i.test(u) && out.streams.indexOf(u) === -1) {
+    if (typeof u === 'string' && /^https?:\\/\\//i.test(u) && out.streams.indexOf(u) === -1) {
       out.streams.push(u);
     }
   }
@@ -1355,8 +1362,8 @@ function parseRapidVidPayload(jsonText) {
   for (var c = 0; c < ct.length; c++) {
     var tr = ct[c];
     if (!tr) continue;
-    var f = String(tr.file || '').replace(/\\\//g, '/');
-    if (/^https?:\/\//i.test(f)) {
+    var f = String(tr.file || '').replace(/\\\\\//g, '/');
+    if (/^https?:\\/\\//i.test(f)) {
       out.subtitles.push({ url: f, label: tr.label || 'Türkçe' });
     }
   }
@@ -1375,10 +1382,10 @@ function resolveTurboImgz(embedUrl, referer) {
   var out = { provider: 'TurboImgz', embed: embedUrl, stream: null, subtitles: [], errors: [] };
   return embedGet(embedUrl, referer).then(function (p) {
     if (p.status !== 200) { out.errors.push('embed ' + p.status + ': ' + embedUrl); return out; }
-    var m = /file:\s*["']([^"']+["'])/.exec(p.body);
+    var m = new RegExp('file:\\s*[' + DQ + APOS + ']([^' + DQ + APOS + ']+)[' + DQ + APOS + ']').exec(p.body);
     if (!m) { out.errors.push('file alani bulunamadi'); return out; }
-    var url = m[1].replace(/\\\//g, '/');
-    if (!/^https?:\/\//i.test(url)) { out.errors.push('file URL degil'); return out; }
+    var url = m[1].replace(/\\\\\//g, '/');
+    if (!/^https?:\\/\\//i.test(url)) { out.errors.push('file URL degil'); return out; }
     out.stream = url;
     return out;
   }).catch(function (e) {
@@ -1392,14 +1399,14 @@ function resolveTurkeyPlayer(embedUrl, referer) {
   var out = { provider: 'TRPlayer', embed: embedUrl, stream: null, subtitles: [], errors: [] };
   return embedGet(embedUrl, referer).then(function (p) {
     if (p.status !== 200) { out.errors.push('embed ' + p.status + ': ' + embedUrl); return out; }
-    var m = /var\s+video\s*=\s*(\{[\s\S]*?\});/.exec(p.body);
+    var m = /var\\s+video\\s*=\\s*(\\{[\\s\\S]*?\\});/.exec(p.body);
     if (!m) { out.errors.push('var video bulunamadi'); return out; }
     var raw = m[1];
-    var uid = (/"uid"\s*:\s*"?([^",}]+)"?/.exec(raw) || [])[1];
-    var md5 = (/"md5"\s*:\s*"([^"]+)"/.exec(raw) || [])[1];
-    var id = (/"id"\s*:\s*"?([^",}]+)"?/.exec(raw) || [])[1];
+    var uid = (/"uid"\\s*:\\s*"?([^",}]+)"?/.exec(raw) || [])[1];
+    var md5 = (/"md5"\\s*:\\s*"([^"]+)"/.exec(raw) || [])[1];
+    var id = (/"id"\\s*:\\s*"?([^",}]+)"?/.exec(raw) || [])[1];
     if (!uid || !md5 || !id) { out.errors.push('uid/md5/id eksik'); return out; }
-    var origin = (/^(https?:\/\/[^\/]+)/i.exec(embedUrl) || [])[1] || '';
+    var origin = (/^(https?:\\/\\/[^\\/]+)/i.exec(embedUrl) || [])[1] || '';
     out.stream = origin + '/m3u8/' + uid + '/' + md5 + '/master.txt?s=1&id=' + id + '&cache=1';
     out.streamReferer = origin + '/';
     return out;
@@ -1411,7 +1418,7 @@ function resolveTurkeyPlayer(embedUrl, referer) {
 
 /** \xNN dizisini duz metne cevirir (VidMoxy bicimi: butun deger hex karakterlerinden olusur). */
 function vidmoxyHexToString(value) {
-  var cleaned = String(value || '').replace(/\\x/g, '').replace(/\\/g, '').replace(/ /g, '');
+  var cleaned = String(value || '').replace(/\\\\x/g, '').replace(/\\\\/g, '').replace(/ /g, '');
   var out = '';
   for (var i = 0; i + 1 < cleaned.length; i += 2) {
     var code = parseInt(cleaned.substring(i, i + 2), 16);
@@ -1421,32 +1428,32 @@ function vidmoxyHexToString(value) {
   return out;
 }
 
-/** VidMoxy: dogrudan "file" (\xNN sifreli) ya da Dean Edwards packer (cift katman). */
+/** VidMoxy: dogrudan "file" (\\xNN sifreli) ya da Dean Edwards packer (cift katman). */
 function resolveVidMoxy(embedUrl, referer) {
   var out = { provider: 'VidMoxy', embed: embedUrl, stream: null, subtitles: [], errors: [] };
   return embedGet(embedUrl, referer).then(function (p) {
     if (p.status !== 200) { out.errors.push('embed ' + p.status + ': ' + embedUrl); return out; }
     var page = p.body;
-    var direct = /"file"\s*:\s*"([^"]*\\x[^"]*)"/.exec(page);
+    var direct = /"file"\\s*:\\s*"([^"]*\\\\x[^"]*)"/.exec(page);
     var m3u8 = direct ? vidmoxyHexToString(direct[1]) : null;
     if (!m3u8) {
-      var ev = /\};\s*(eval\(function[\s\S]*?)var played = \d+;/.exec(page);
+      var ev = /\\};\\s*(eval\\(function[\\s\\S]*?)var played = \\d+;/.exec(page);
       if (ev) {
         var un = unpackPacked(ev[1]) || '';
         var twice = un ? (unpackPacked(un) || un) : '';
-        var fm = /"file"\s*:\s*"([^"]*)"/.exec(twice || '');
+        var fm = /"file"\\s*:\\s*"([^"]*)"/.exec(twice || '');
         if (fm) m3u8 = vidmoxyHexToString(fm[1]);
       }
     }
-    if (!m3u8 || !/^https?:\/\//i.test(m3u8)) { out.errors.push('m3u8 bulunamadi'); return out; }
+    if (!m3u8 || !/^https?:\\/\\//i.test(m3u8)) { out.errors.push('m3u8 bulunamadi'); return out; }
     out.stream = m3u8;
-    var origin = (/^(https?:\/\/[^\/]+)/i.exec(embedUrl) || [])[1] || '';
+    var origin = (/^(https?:\\/\\/[^\\/]+)/i.exec(embedUrl) || [])[1] || '';
     out.streamReferer = origin + '/';
     // Altyazilar: jwSetup.tracks
     var js = parseJwSetup(page);
     for (var i = 0; i < js.tracks.length; i++) {
       var tu = js.tracks[i].url;
-      if (tu && /^https?:\/\//i.test(tu)) {
+      if (tu && /^https?:\\/\\//i.test(tu)) {
         out.subtitles.push({ url: tu, label: js.tracks[i].label || js.tracks[i].lang || 'Türkçe' });
       }
     }
@@ -1484,10 +1491,10 @@ function resolveRapidVid(embedUrl, cfg, referer) {
 
   // Yol adaylarini kur: orijinal embed + alternatif prefix'ler
   var candidates = [embedUrl];
-  var originMatch = /^https?:\/\/[^\/]+/i.exec(embedUrl);
+  var originMatch = /^https?:\\/\\/[^\\/]+/i.exec(embedUrl);
   if (originMatch) {
     var origin = originMatch[0];
-    var segs = embedUrl.substring(origin.length).replace(/^\/+/, '').split('/');
+    var segs = embedUrl.substring(origin.length).replace(/^\\/+/, '').split('/');
     var idPart = segs.length ? segs[segs.length - 1] : '';
     if (idPart) {
       for (var q = 0; q < RAPIDVID_PREFIXES.length; q++) {
@@ -1499,10 +1506,10 @@ function resolveRapidVid(embedUrl, cfg, referer) {
     }
   }
   // Ayni video kimligi diger RapidVid hostlarinda da durabilir (Kotlin yedegi) (v1.2.0)
-  if (/rapidvid\.org/i.test(embedUrl)) {
+  if (/rapidvid\\.org/i.test(embedUrl)) {
     var altHosts = ['rapidvid.net', 'rapidvid.to'];
     for (var h = 0; h < altHosts.length; h++) {
-      var altUrl = embedUrl.replace(/rapidvid\.org/gi, altHosts[h]);
+      var altUrl = embedUrl.replace(/rapidvid\\.org/gi, altHosts[h]);
       if (candidates.indexOf(altUrl) === -1) candidates.push(altUrl);
     }
   }
@@ -1555,7 +1562,7 @@ function resolveRapidVid(embedUrl, cfg, referer) {
       var im;
       var innerRe = /<iframe[^>]*src=["']([^"']+)["'][^>]*>/gi;
       while ((im = innerRe.exec(page)) !== null) {
-        if (/^https?:\/\//i.test(im[1])) inners.push(im[1]);
+        if (/^https?:\\/\\//i.test(im[1])) inners.push(im[1]);
         if (inners.length >= 4) break;
       }
       var ii = 0;
@@ -1650,8 +1657,8 @@ function resolveGeneric(embedUrl, referer) {
     out.stream = ex.stream;
     out.subtitles = ex.subtitles;
     if (!out.stream) {
-      var m = /(https?:\\?\/\\?\/[^"'\\\s]+?\.(?:m3u8|mpd|mp4)[^"'\\\s]*)/i.exec(page);
-      if (m) out.stream = m[1].replace(/\\\//g, '/').replace(/\\+$/, '');
+      var m = /(https?:\\\\?\\/\\\\?\\/[^"'\\\\s]+?\\.(?:m3u8|mpd|mp4)[^"'\\\\s]*)/i.exec(page);
+      if (m) out.stream = m[1].replace(/\\\\\//g, '/').replace(/\\\\+$/, '');
     }
     if (!out.stream) out.errors.push('m3u8 bulunamadi');
     return out;
@@ -1683,15 +1690,15 @@ function resolveFallbackStreams(pageUrl, cfg, referer, logPrefix) {
       var ifr = allMatches(inner, /<iframe[^>]*(?:src|data-src)=["']([^"']+)["'][^>]*>/gi);
       for (var y = 0; y < ifr.length; y++) {
         var src2 = decodeEntities(ifr[y][1]);
-        if (/^https?:\/\//i.test(src2) && !/youtube\.com|youtu\.be/i.test(src2)) {
+        if (/^https?:\\/\\//i.test(src2) && !/youtube\\.com|youtu\\.be/i.test(src2)) {
           sources.push({ provider: 'Fallback', providerId: 'fallback', kind: 'tek', part: 1,
             embed: src2, resolved: false, stream: null, subtitles: [], errors: [] });
         }
       }
-      var med = allMatches(inner, /["'](https?:[^"'\s]+\.(?:m3u8|mpd|mp4)[^"'\s]*)["']/gi);
+      var med = allMatches(inner, /["'](https?:[^"'\\s]+\\.(?:m3u8|mpd|mp4)[^"'\\s]*)["']/gi);
       for (var z = 0; z < med.length; z++) {
         sources.push({ provider: 'Fallback', providerId: 'fallback', kind: 'tek', part: 1,
-          embed: med[z][1].replace(/\\\//g, '/'), resolved: false, stream: null, subtitles: [], errors: [] });
+          embed: med[z][1].replace(/\\\\\//g, '/'), resolved: false, stream: null, subtitles: [], errors: [] });
       }
     }
     var results = [];
@@ -1890,10 +1897,10 @@ function resolveOne(src, cfg, pageUrl, mediaTitle, logPrefix) {
   var referer = pageUrl;
   var task;
   if (/rapidvid/i.test(src.embed)) task = resolveRapidVid(src.embed, cfg, referer);
-  else if (/turbo\.imgz\.me|\/play\//i.test(src.embed)) task = resolveTurboImgz(src.embed, referer);
+  else if (/turbo\\.imgz\\.me|\\/play\\//i.test(src.embed)) task = resolveTurboImgz(src.embed, referer);
   else if (/trplayer|turkeyplayer|trstx/i.test(src.embed)) task = resolveTurkeyPlayer(src.embed, referer);
   else if (/vidmoxy/i.test(src.embed)) task = resolveVidMoxy(src.embed, referer);
-  else if (/\.(m3u8|mpd|mp4)(\?|$)/i.test(src.embed)) {
+  else if (/\\.(m3u8|mpd|mp4)(\\?|$)/i.test(src.embed)) {
     src.resolved = true;
     src.stream = src.embed;
     src.provider = 'Direct';
@@ -1912,7 +1919,7 @@ function resolveOne(src, cfg, pageUrl, mediaTitle, logPrefix) {
       return null;
     }
     // m3u8 master ise varyantlar + altyazi izleri cekilir
-    if (/\.m3u8(\?|$)/i.test(src.stream)) {
+    if (/\\.m3u8(\\?|$)/i.test(src.stream)) {
       return fetchPlaylist(src.stream, src.embed).then(function (pl) {
         if (pl.status !== 200) return { src: src, subsRaw: subsRaw, pl: null, alternates: alternates };
         return { src: src, subsRaw: subsRaw, pl: parseMasterPlaylist(src.stream, pl.text), alternates: alternates };
@@ -1935,7 +1942,7 @@ function streamsFromResults(list, mediaTitle, logPrefix) {
     var best = pl ? pickBestVariant(pl.variants) : null;
     if (best && best.height) quality = best.height + 'p';
     else if (pl && pl.isMaster) quality = 'auto';
-    else if (/\.mp4(\?|$)/i.test(src.stream)) quality = 'MP4';
+    else if (/\\.mp4(\\?|$)/i.test(src.stream)) quality = 'MP4';
     else quality = 'HLS';
 
     var subs = [];
