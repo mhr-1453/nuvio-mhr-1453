@@ -1,6 +1,0 @@
-test1: a\/b\/c
-regexp: /^https?:\/\/([^\/?#]+)/i
-string: '[\\s\\S]*?' escaped
-quotes: ["'] and ['"] and ([^"']+)
-regex2: /x\(([\s\S]*)\)\s*;?\s*$/
-turkish: Türkçe ıİşŞğĞüÜöÖçÇ
