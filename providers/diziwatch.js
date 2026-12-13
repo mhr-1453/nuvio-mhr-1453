@@ -253,7 +253,6 @@ function aes256CbcDecrypt(keyBytes, ivBytes, dataBytes) {
   }
   return out;
 }
-
 var SHA512_K_HI = [
     0x428a2f98,    0x71374491,    0xb5c0fbcf,    0xe9b5dba5,
     0x3956c25b,    0x59f111f1,    0x923f82a4,    0xab1c5ed5,
@@ -335,7 +334,6 @@ var SHA256_K = [
 ];
 
 var SHA256_H0 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-
 // ==========================================================================================
 // 4) SHA-256 / SHA-512 / HMAC / PBKDF2 (saf JS)
 // ==========================================================================================
@@ -1129,7 +1127,7 @@ function streamsFrom(res, ep) {
     if (!s.master) continue;
     var quality = normalizeQuality(s.title || s.quality);
     streams.push({
-      name: '\u231c DiziWatch \u231f | ' + res.label + ' | HLS | ' + quality,
+      name: '⌜ DiziWatch ⌟ | ' + res.label + ' | HLS | ' + quality,
       title: ep.seriesTitle ? (ep.seriesTitle + ' ' + toInt(ep.season) + 'x' + toInt(ep.episode)) : '',
       url: s.master,
       quality: quality,
