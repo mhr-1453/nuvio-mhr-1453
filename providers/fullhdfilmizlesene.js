@@ -649,7 +649,7 @@ function metaContent(html, prop) {
 
 /** Sayfadaki <script data-q> oynatici config'ini cozer. */
 function parsePlayerConfig(html) {
-  var m = /<script[^>]*\bdata-q\s*=\s*["']([^"']+["'][^>]*>/i.exec(html);
+  var m = /<script[^>]*\bdata-q\s*=\s*["']([^"']+)["'][^>]*>/i.exec(html);
   if (!m) return null;
   var raw = decodeDataQ(m[1], SITE_HOST);
   if (!raw) return null;
@@ -669,14 +669,14 @@ function parseScxRaw(html) {
 function parseDetail(html, url) {
   var ld = findJsonLd(html) || {};
   var h1 = grab(html, /<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']*[^"\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
+  var h2 = grab(html, new RegExp('<div[^>]*class=["\'][^"\']*izle-titles[^"\']["\'][^>]*>[\\s\\S]*?<h2[^>]*>([\\s\\S]*?)<\\/h2>', 'i'));
   var title = stripTags(h1) || ld.name || metaContent(html, 'og:title') || '';
   var altTitle = stripTags(h2) || ld.alternateName || null;
 
-  var posterTag = grab(html, /<img[^>]*class=["'][^"']*\bic-afis\b[^"']*[^"'][^>]*>/i);
+  var posterTag = grab(html, /<img[^>]*class=["'][^"']*\bic-afis\b[^"']["'][^>]*>/i);
   var poster = (posterTag ? attr(posterTag, 'src') : null) || ld.image || metaContent(html, 'og:image');
 
-  var description = stripTags(grab(html, /<div[^>]*class=["'][^"']*\bozet-ic\b[^"']*[^"'][^>]*>([\s\S]*?)<\/div>/i)) ||
+  var description = stripTags(grab(html, /<div[^>]*class=["'][^"']*\bozet-ic\b[^"']["'][^>]*>([\s\S]*?)<\/div>/i)) ||
     stripTags(ld.description) || '';
 
   var year = toInt(String(ld.dateCreated || '').substring(0, 4)) ||
@@ -710,18 +710,18 @@ function webPageDate(html) {
 /** /arama/<metin> yedek arama sayfasindaki film kartlarini cozer. */
 function parseFilmList(html) {
   var films = [];
-  var items = allMatches(html, /<li[^>]*class=["'][^"']*\bfilm\b[^"']*[^"'][^>]*>([\s\S]*?)<\/li>/gi);
+  var items = allMatches(html, /<li[^>]*class=["'][^"']*\bfilm\b[^"']["'][^>]*>([\s\S]*?)<\/li>/gi);
   for (var i = 0; i < items.length; i++) {
     var li = items[i][1];
-    var a = /<a[^>]*class=["'][^"']*\btt\b[^"']*[^"'][^>]*href=["']([^"']+)][^>]*>([\s\S]*?)<\/a>/i.exec(li);
+    var a = /<a[^>]*class=["'][^"']*\btt\b[^"']["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(li);
     if (!a) continue;
     var href = decodeEntities(a[1]);
     var slug = (href.match(/\/film\/([^\/?#]+)/) || [])[1] || null;
-    var title = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-title\b[^"']*[^"'][^>]*>([\s\S]*?)<\/span>/i)) ||
+    var title = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-title\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i)) ||
       stripTags(a[2]);
-    var kt = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bkt\b[^"']*[^"'][^>]*>([\s\S]*?)<\/span>/i) || '');
-    var year = toInt(stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-yil\b[^"']*[^"'][^>]*>([\s\S]*?)<\/span>/i) || ''));
-    var posterTag = grab(li, /<img[^>]*class=["'][^"']*\bafis\b[^"']*[^"'][^>]*>/i);
+    var kt = stripTags(grab(li, /<span[^>]*class=["'][^"']*\bkt\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i) || '');
+    var year = toInt(stripTags(grab(li, /<span[^>]*class=["'][^"']*\bfilm-yil\b[^"']["'][^>]*>([\s\S]*?)<\/span>/i) || ''));
+    var posterTag = grab(li, /<img[^>]*class=["'][^"']*\bafis\b[^"']["'][^>]*>/i);
     var poster = null;
     if (posterTag) {
       poster = attr(posterTag, 'data-src') || null;
@@ -1035,7 +1035,7 @@ function parseEmbeddedSources(html) {
     }
   }
   // .ajax-data[data-id] bloklari: sifreli oynatici HTML'i (bazen scx yerine kullanilir)
-  var blocks = allMatches(html, /<[^>]*class=["'][^"']*ajax-data[^"']*[^"'][^>]*>/gi);
+  var blocks = allMatches(html, /<[^>]*class=["'][^"']*ajax-data[^"']["'][^>]*>/gi);
   for (var x = 0; x < blocks.length; x++) {
     var blockTag = blocks[x][0];
     var bId = attr(blockTag, 'data-id');
