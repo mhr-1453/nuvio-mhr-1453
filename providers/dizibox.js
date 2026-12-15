@@ -31,7 +31,11 @@
 //     yanlis dizi oynatma onlenir.
 //   - Tum regex desenleri new RegExp('...') string biciminde; dosya kasitli olarak
 //     hicbir literal backslash icermez (BS = String.fromCharCode(92)).
-//   - async/await YOK, Set/Map/spread/matchAll YOK — tamami ES5 Promise zinciri.
+//   - async/await YOK, Set/Map/spread/matchAll YOK — tamami ES5 Promise zinciri
+//     (Promise.all kullanilir).
+//   - Hiz: Nuvio'nun ~10 sn zaman asimina karsi host+TMDB paralel, iki ad aramasi
+//     paralel, embed sorgulari paralel; throttle 100 ms; oturum icin dizi/bolum/akis
+//     onbellekleri (10 dk TTL) — zaman asimindan sonraki ikinci deneme aninda doner.
 // ==========================================================================================
 'use strict';
 
@@ -51,6 +55,20 @@ var BS = String.fromCharCode(92);   // backslash (yalnizca RegExp string icin)
 var _hostPromise = null;
 var _lastRequestAt = 0;
 
+// Oturum icin onbellek: Nuvio'nun 10 saniyelik scraper zaman asimina karsi zincir
+// kisaltilir; uygulama istegi zaman asimina ugratsa bile ikinci deneme aninda doner.
+var _seriesCache = {};  // tmdbId/imdbId -> { at, series }
+var _epCache = {};      // sezon kategori id -> { at, eps }
+var _streamCache = {};  // 'id|S|E' -> { at, streams }
+var CACHE_TTL = 10 * 60 * 1000;
+
+function cacheGet(store, key) {
+  var e = store[key];
+  if (e && Date.now() - e.at < CACHE_TTL) return e;
+  if (e) delete store[key];
+  return null;
+}
+
 // ==========================================================================================
 // 1) HTTP yardimcilari
 // ==========================================================================================
@@ -60,7 +78,7 @@ function sleep(ms) {
 }
 
 function throttle() {
-  var wait = _lastRequestAt + 220 - Date.now();
+  var wait = _lastRequestAt + 100 - Date.now();
   _lastRequestAt = Date.now();
   return wait > 0 ? sleep(wait) : Promise.resolve();
 }
@@ -406,18 +424,29 @@ function episodeFromPost(p) {
   };
 }
 
-function getEpisodes(catId) {
+function getEpisodes(catId, wantS, wantE) {
+  var cached = cacheGet(_epCache, String(catId));
+  if (cached) return Promise.resolve(cached.eps);
   var out = [];
+  var partial = false; // hedef bolum erken bulunduysa tam liste degildir, onbelleklenmez
   function pageLoop(page) {
     if (page > 12) return Promise.resolve(out);
     return wpGet('/wp-json/wp/v2/posts?categories=' + catId + '&per_page=100&page=' + page + '&orderby=date&order=asc&' + WP_FIELDS).then(function (posts) {
       if (!Array.isArray(posts) || !posts.length) return out;
       for (var i = 0; i < posts.length; i++) out.push(episodeFromPost(posts[i]));
+      if (wantS != null && wantE != null) {
+        for (var j = 0; j < out.length; j++) {
+          if (out[j].season === wantS && out[j].episode === wantE) { partial = true; return out; }
+        }
+      }
       if (posts.length < 100) return out;
       return pageLoop(page + 1);
     });
   }
-  return pageLoop(1);
+  return pageLoop(1).then(function (eps) {
+    if (!partial) _epCache[String(catId)] = { at: Date.now(), eps: eps };
+    return eps;
+  });
 }
 
 /** Adaylar icinde en guclu eslesen dizi kategorisini secer. */
@@ -529,25 +558,26 @@ function episodeToStreams(ep, mediaTitle, logPrefix) {
     embeds.push(p);
   }
 
-  // 3) Embed sayfalarindan dogrudan kaynak cikarma (king/moly/genel)
-  function probeAt(k) {
-    if (k >= embeds.length || k >= 4) return Promise.resolve(streams);
-    var p = embeds[k];
-    return siteGet(p.embedUrl, { referer: ep.url }).then(function (r) {
-      if (r.status !== 200) throw new Error('embed ' + r.status);
-      var srcs = extractDirectSources(r.body);
-      console.log(logPrefix + ' embed { provider: ' + p.provider + ', kaynak: ' + srcs.length + ' }');
-      for (var i = 0; i < srcs.length && i < 5; i++) {
-        streams.push(makeStream(p.provider + ' | ' + qualityFromUrl(srcs[i]), srcs[i], qualityFromUrl(srcs[i]), r.finalUrl, mediaTitle));
-      }
-    }).catch(function (err) {
-      console.log(logPrefix + ' embed basarisiz { provider: ' + p.provider + ', hata: ' + (err && err.message ? err.message : err) + ' }');
-    }).then(function () {
-      return probeAt(k + 1);
-    });
+  // 3) Embed sayfalarindan dogrudan kaynak cikarma (king/moly/genel) — PARALEL
+  //    (sirali probe toplam sureyi 10 sn zaman asiminin uzerine tasiyabiliyordu)
+  var probes = [];
+  var limit = embeds.length < 4 ? embeds.length : 4;
+  for (var k = 0; k < limit; k++) {
+    (function (p) {
+      probes.push(siteGet(p.embedUrl, { referer: ep.url }).then(function (r) {
+        if (r.status !== 200) throw new Error('embed ' + r.status);
+        var srcs = extractDirectSources(r.body);
+        console.log(logPrefix + ' embed { provider: ' + p.provider + ', kaynak: ' + srcs.length + ' }');
+        for (var i = 0; i < srcs.length && i < 5; i++) {
+          streams.push(makeStream(p.provider + ' | ' + qualityFromUrl(srcs[i]), srcs[i], qualityFromUrl(srcs[i]), r.finalUrl, mediaTitle));
+        }
+      }).catch(function (err) {
+        console.log(logPrefix + ' embed basarisiz { provider: ' + p.provider + ', hata: ' + (err && err.message ? err.message : err) + ' }');
+      }));
+    })(embeds[k]);
   }
 
-  return probeAt(0).then(function () {
+  return Promise.all(probes).then(function () {
     return dedupeStreams(streams);
   });
 }
@@ -562,15 +592,19 @@ function getEpisodeStreams(series, season, episode, mediaTitle, logPrefix) {
     for (var i = 0; i < seasons.length; i++) {
       if (seasons[i].season === s) { cat = seasons[i]; break; }
     }
-    if (cat) return getEpisodes(cat.id);
+    if (cat) return getEpisodes(cat.id, s, e);
 
     // Yedek: sezon kategorisi bulunamazsa tum sezonlari tara
     console.log(logPrefix + ' sezon ' + s + ' kategorisi yok, tum sezonlar taraniyor');
     var all = [];
     function seasonLoop(k) {
       if (k >= seasons.length) return Promise.resolve(all);
-      return getEpisodes(seasons[k].id).then(function (eps) {
+      return getEpisodes(seasons[k].id, s, e).then(function (eps) {
         for (var i = 0; i < eps.length; i++) all.push(eps[i]);
+        // hedef bolum bu sezonda bulunduysa kalan sezonlari tarama
+        for (var j = 0; j < eps.length; j++) {
+          if (eps[j].season === s && eps[j].episode === e) return all;
+        }
         return seasonLoop(k + 1);
       });
     }
@@ -606,21 +640,39 @@ function getStreams(id, mediaType, season, episode) {
     return Promise.resolve([]);
   }
 
-  return resolveHost().then(function () {
-    return resolveItem(id);
-  }).then(function (item) {
+  var sk = String(id) + '|' + toInt(season, 1) + '|' + toInt(episode, 1);
+  var hit = cacheGet(_streamCache, sk);
+  if (hit) {
+    console.log(logPrefix + ' onbellekten donuyor (' + hit.streams.length + ' akis)');
+    return Promise.resolve(hit.streams);
+  }
+
+  // Host tespiti ile TMDB sorgusu PARALEL (ikisi birbirinden bagimsiz)
+  return Promise.all([resolveHost(), resolveItem(id)]).then(function (rs) {
+    var item = rs[1];
     console.log(logPrefix + ' TMDB { ad: ' + item.title + ', orijinal: ' + item.originalName + ', yil: ' + item.year + ' }');
+
+    // Dizi eslesmesi oturum onbelleeginde mi?
+    var ck = String(item.tmdbId || id);
+    var cachedSeries = cacheGet(_seriesCache, ck);
+    if (cachedSeries) {
+      console.log(logPrefix + ' eslesme (onbellek) { dizi: ' + cachedSeries.series.name + ' }');
+      return cachedSeries.series;
+    }
+
+    // Turkce ad + orijinal ad aramasi PARALEL; adaylar birlestirilip en iyi secilir
     var queries = [item.title, item.originalName];
-    return searchSeries(item.title || '').then(function (cands1) {
-      if (cands1.length) {
-        var picked = pickBestSeries(cands1, queries);
-        if (picked) return picked;
+    return Promise.all([searchSeries(item.title || ''), searchSeries(item.originalName || '')]).then(function (pairs) {
+      var cands = pairs[0].concat(pairs[1]);
+      var seen = {};
+      var uniq = [];
+      for (var i = 0; i < cands.length; i++) {
+        if (!seen[cands[i].id]) { seen[cands[i].id] = 1; uniq.push(cands[i]); }
       }
-      return searchSeries(item.originalName || '').then(function (cands2) {
-        var picked2 = pickBestSeries(cands2, queries);
-        if (picked2) return picked2;
-        throw new Error('Dizibox eslesmesi bulunamadi: ' + item.title);
-      });
+      var picked = pickBestSeries(uniq, queries);
+      if (!picked) throw new Error('Dizibox eslesmesi bulunamadi: ' + item.title);
+      _seriesCache[ck] = { at: Date.now(), series: picked.series };
+      return picked;
     });
   }).then(function (picked) {
     console.log(logPrefix + ' eslesme { dizi: ' + picked.series.name + ', slug: ' + picked.series.slug + ', puan: ' + picked.score + ' }');
@@ -628,6 +680,9 @@ function getStreams(id, mediaType, season, episode) {
     return getEpisodeStreams(picked.series, season, episode, label, logPrefix);
   }).then(function (streams) {
     console.log(logPrefix + ' tamamlandi: ' + streams.length + ' akis');
+    if (streams && streams.length) {
+      _streamCache[sk] = { at: Date.now(), streams: streams };
+    }
     return streams;
   }).catch(function (err) {
     console.log(logPrefix + ' HATA: ' + (err && err.message ? err.message : err));
