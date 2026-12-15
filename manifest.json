@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.30.2",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve Filmci Abi (infilmizle.com) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi. Filmci Abi eslesmesi on-ek (prefix) tabanina alindi: adi iceren benzer basliklara (To All the Boys / Maymunlar Cehennemi: Baslangic vb.) yanlis eslesme ve yanlis icerik oynatma giderildi. DiziWatch kaldirildi.",
+  "version": "1.31.0",
+  "description": "Turkce ve yabanci icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve DiziBox (dizibox.live) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi. DiziBox eklendi: WP REST API tabanli, TMDB eslesmeli yabanci dizi bolum akislari (dogrudan HLS/MP4 + haydi/king/moly embed kaynaklari). Filmci Abi (infilmizle.com) kaldirildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -297,23 +297,24 @@
       "supportsExternalPlayer": true
     },
     {
-      "id": "filmciabi",
-      "name": "Filmci Abi",
-      "description": "Filmci Abi (infilmizle.com) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8; hotstream embed AES cozumlu, on-ek tabanli sik eslesme, altyazi).",
-      "version": "1.0.1",
-      "author": "Filmci Abi Scraper",
+      "id": "dizibox",
+      "name": "DiziBox",
+      "description": "DiziBox (dizibox.live) uzerinden TMDB eslesmeli yabanci dizi bolum akislari (m3u8/mp4; WP REST API tabanli, dogrudan kaynaklar + haydi/king/moly embed cozumu).",
+      "version": "1.0.0",
+      "author": "DiziBox Scraper",
       "supportedTypes": [
-        "movie",
         "tv"
       ],
-      "filename": "providers/infilmizle.js",
+      "filename": "providers/dizibox.js",
       "enabled": true,
       "formats": [
-        "m3u8"
+        "m3u8",
+        "mp4"
       ],
       "logo": "",
       "contentLanguage": [
-        "tr"
+        "tr",
+        "en"
       ],
       "limited": false,
       "disabledPlatforms": [],
