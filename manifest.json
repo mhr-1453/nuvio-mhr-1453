@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.30.0",
-  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now), DiziWatch (diziwatch.app) ve Filmci Abi (infilmizle.com) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi.",
+  "version": "1.30.1",
+  "description": "Turkce icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now), DiziWatch (diziwatch.app) ve Filmci Abi (infilmizle.com) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi. Filmci Abi eslesmesi on-ek (prefix) tabanina alindi: adi iceren benzer basliklara (To All the Boys / Maymunlar Cehennemi: Baslangic vb.) yanlis eslesme ve yanlis icerik oynatma giderildi.",
   "scrapers": [
     {
       "id": "animecix",
@@ -324,8 +324,8 @@
     {
       "id": "filmciabi",
       "name": "Filmci Abi",
-      "description": "Filmci Abi (infilmizle.com) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8; hotstream embed AES cozumlu, altyazi).",
-      "version": "1.0.0",
+      "description": "Filmci Abi (infilmizle.com) uzerinden TMDB eslesmeli Turkce film ve dizi akislari (m3u8; hotstream embed AES cozumlu, on-ek tabanli sik eslesme, altyazi).",
+      "version": "1.0.1",
       "author": "Filmci Abi Scraper",
       "supportedTypes": [
         "movie",
