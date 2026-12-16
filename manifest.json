@@ -1,8 +1,8 @@
 {
   "name": "mhr-1453'ün deposu",
   "author": "mhr-1453",
-  "version": "1.33.0",
-  "description": "Turkce ve yabanci icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve Filmci Abi (infilmizle.com) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi. DiziBox kaldirildi. Filmci Abi 1.0.2: Nuvio zaman asimi (\"X saniye\") hatasi icin hizlandirma — aday ad aramalari paralel, throttle 120 ms, tek hizli yeniden deneme; TMDB/eslesme/akis oturum onbellekleri (10 dk) ile ilk deneme zaman asimina ugrasa bile ikinci deneme aninda doner.",
+  "version": "1.34.0",
+  "description": "Turkce ve yabanci icerik eklentileri: AnimeciX (animecix.tv), SuperFilmIzle (superfilmizle2.icu), FilmIzyon (filmizyon.net), CizgiMax (cizgimax.online), HDFilmDelisi (hdfilmdelisi1.com), PowerSinema (m3u listesi), JetFilmIzle (jetfilmizle2.biz), Filmmodu (filmmodu.cafe), FilmIzleBaba (filmizlebabam.click), CizgiVeDizi (cizgivedizi.net), Dizi89 (dizi89.life), FullHDFilmizlesene (fullhdfilmizlesene.now) ve Anizium (anizium.co) akislari. Tum eklentilerde yil tabanli sik eslesme korumasi: yanlis dizi/film oynatma sorunu duzeltildi. DiziBox ve Filmci Abi kaldirildi; Anizium eklendi (anizium.co; paralel arama, 120 ms throttle, oturum onbellekleri ile Nuvio zaman asimi korumasi).",
   "scrapers": [
     {
       "id": "animecix",
@@ -184,8 +184,7 @@
       "author": "Filmmodu Scraper",
       "supportedTypes": [
         "movie",
-        "tv",
-        "anime"
+        "tv"
       ],
       "filename": "providers/filmmodu.js",
       "enabled": true,
@@ -297,23 +296,26 @@
       "supportsExternalPlayer": true
     },
     {
-      "id": "filmciabi",
-      "name": "Filmci Abi",
-      "description": "Filmci Abi (infilmizle.com) uzerinden Turkce film ve dizi akislari (HLS, altyazi; hotstream.club oynatici; paralel arama ve oturum onbellekleri ile hizli).",
-      "version": "1.0.2",
-      "author": "Filmci Abi Scraper",
+      "id": "anizium",
+      "name": "Anizium",
+      "description": "Anizium (anizium.co) uzerinden Turkce altyazili ve dublajli anime ile film akislari (HLS/MP4; JSON-LD ve __NEXT_DATA__ tabanli bolum cozumleme; paralel arama ve oturum onbellekleri ile hizli).",
+      "version": "1.0.0",
+      "author": "Anizium Scraper",
       "supportedTypes": [
         "movie",
-        "tv"
+        "tv",
+        "anime"
       ],
-      "filename": "providers/infilmizle.js",
+      "filename": "providers/anizium.js",
       "enabled": true,
       "formats": [
-        "m3u8"
+        "m3u8",
+        "mp4"
       ],
       "logo": "",
       "contentLanguage": [
         "tr",
+        "ja",
         "en"
       ],
       "limited": false,
