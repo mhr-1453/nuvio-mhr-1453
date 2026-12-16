@@ -38,6 +38,10 @@
 //     eslesmesi ve dice benzerligi; yanlis dizi/film oynatma onlenir.
 //   - Dizi eslesmesinde sezon bilgisi de dikkate alinir: kart basligindaki
 //     "N.Sezon" ifadesi istenen sezonla kiyaslanir.
+//   - Hiz (v1.0.2): aday ad aramalari paralel (Promise.all), throttle 120 ms,
+//     tek hizli yeniden deneme; oturum onbellekleri (10 dk TTL) TMDB meta,
+//     eslesme ve id|S|E basina akis sonucu tutar — ilk deneme zaman asimina
+//     ugrasa bile ikinci deneme aninda doner (Nuvio "X saniye" hatasi icin).
 //   - Dosya kasitli olarak hicbir literal backslash icermez (depodaki kurallara
 //     uygun); regex'ler new RegExp string biciminde kurulur.
 // ==========================================================================================
@@ -437,7 +441,7 @@ function sleep(ms) {
 }
 
 function throttle() {
-  var wait = _lastRequestAt + 250 - Date.now();
+  var wait = _lastRequestAt + 120 - Date.now();
   _lastRequestAt = Date.now();
   return wait > 0 ? sleep(wait) : Promise.resolve();
 }
@@ -464,8 +468,8 @@ function httpGet(url, options, attemptNo) {
       });
     });
   }).catch(function (err) {
-    if (n < 2) {
-      return sleep(600 * (n + 1)).then(function () { return httpGet(url, opts, n + 1); });
+    if (n < 1) {
+      return sleep(400).then(function () { return httpGet(url, opts, n + 1); });
     }
     throw err;
   });
@@ -477,6 +481,25 @@ function getPage(url, options) {
     if (r.status !== 200) throw new Error('Sayfa ' + r.status + ': ' + url);
     return r.body;
   });
+}
+
+// Oturum onbellekleri: Nuvio'nun scraper istegine uyguladigi kisa zaman asimina
+// karsi zincir kisaltilir; uygulama istegi zaman asimina ugratsa bile ikinci
+// deneme onbellekten aninda doner.
+var SESSION_TTL = 10 * 60 * 1000;
+var _metaCache = {};   // id|tip -> { at, value: TMDB meta }
+var _matchCache = {};  // id|tip|sezon -> { at, value: site karti }
+var _streamCache = {}; // id|tip|S|E -> { at, value: akis listesi }
+
+function cacheGet(store, key) {
+  var e = store[key];
+  if (e && (Date.now() - e.at) < SESSION_TTL) return e.value;
+  if (e) delete store[key];
+  return null;
+}
+
+function cacheSet(store, key, value) {
+  store[key] = { at: Date.now(), value: value };
 }
 
 // ==========================================================================================
@@ -810,9 +833,20 @@ function siteSearch(query) {
 /** TMDB/IMDB kimligini Filmci Abi (infilmizle) arama sonucuna cevirir. */
 function resolveItem(id, mediaType, season) {
   var isImdb = typeof id === 'string' && id.indexOf('tt') === 0;
-  var metaTask = isImdb
-    ? fetchTmdbFindMeta(id, mediaType)
-    : fetchTmdbMeta(id, mediaType);
+  var typeKey = mediaType === 'movie' ? 'movie' : 'tv';
+  var metaKey = String(id) + '|' + typeKey;
+  var matchKey = metaKey + '|' + (toInt(season) == null ? '-' : String(toInt(season)));
+
+  var cachedMatch = cacheGet(_matchCache, matchKey);
+  if (cachedMatch) return Promise.resolve(cachedMatch);
+
+  var cachedMeta = cacheGet(_metaCache, metaKey);
+  var metaTask = cachedMeta
+    ? Promise.resolve(cachedMeta)
+    : (isImdb ? fetchTmdbFindMeta(id, mediaType) : fetchTmdbMeta(id, mediaType)).then(function (m) {
+        cacheSet(_metaCache, metaKey, m);
+        return m;
+      });
 
   return metaTask.then(function (meta) {
     var names = [];
@@ -822,19 +856,26 @@ function resolveItem(id, mediaType, season) {
     if (!names.length) throw new Error('Baslik adi bulunamadi (id: ' + id + ')');
     var wantType = meta.type === 'movie' ? 'movie' : 'tv';
 
-    var tryIndex = 0;
-    function tryNext() {
-      if (tryIndex >= names.length) {
-        throw new Error('Filmci Abi uzerinde bulunamadi: ' + names.join(' / '));
+    // Paralel arama: tum aday adlar ayni anda sorgulanir (sirali denemede her
+    // basarisiz ad bir tur daha bekletir ve zaman asimina yaklastirir).
+    return Promise.all(names.map(function (q) { return siteSearch(q); })).then(function (results) {
+      var items = [];
+      var seen = {};
+      for (var i = 0; i < results.length; i++) {
+        var arr = results[i] || [];
+        for (var j = 0; j < arr.length; j++) {
+          var it = arr[j];
+          if (it && it.url && !seen[it.url]) {
+            seen[it.url] = true;
+            items.push(it);
+          }
+        }
       }
-      var query = names[tryIndex++];
-      return siteSearch(query).then(function (items) {
-        var match = pickBestMatch(items, names, meta.year, wantType, season);
-        if (match) return match;
-        return tryNext();
-      });
-    }
-    return tryNext();
+      var match = pickBestMatch(items, names, meta.year, wantType, season);
+      if (!match) throw new Error('Filmci Abi uzerinde bulunamadi: ' + names.join(' / '));
+      cacheSet(_matchCache, matchKey, match);
+      return match;
+    });
   });
 }
 
@@ -1007,6 +1048,15 @@ function getStreams(id, mediaType, season, episode) {
   var logPrefix = '[FilmciAbi][rid:' + rid + ']';
   console.log(logPrefix + ' getStreams start { id: ' + id + ', S: ' + season + ', E: ' + episode + ' }');
 
+  var sKey = toInt(season) == null ? '-' : String(toInt(season));
+  var eKey = toInt(episode) == null ? '-' : String(toInt(episode));
+  var streamKey = String(id) + '|' + (mediaType === 'movie' ? 'movie' : 'tv') + '|' + sKey + '|' + eKey;
+  var cachedStreams = cacheGet(_streamCache, streamKey);
+  if (cachedStreams) {
+    console.log(logPrefix + ' onbellekten dondu: ' + cachedStreams.length + ' akis');
+    return Promise.resolve(cachedStreams);
+  }
+
   var wantMovie = mediaType === 'movie';
 
   return resolveItem(id, mediaType, season).then(function (item) {
@@ -1019,6 +1069,7 @@ function getStreams(id, mediaType, season, episode) {
     return getEpisodeStreams(item, season, episode, label, logPrefix);
   }).then(function (streams) {
     console.log(logPrefix + ' tamamlandi: ' + streams.length + ' akis');
+    if (streams && streams.length) cacheSet(_streamCache, streamKey, streams);
     return streams;
   }).catch(function (err) {
     console.log(logPrefix + ' HATA: ' + (err && err.message ? err.message : err));
